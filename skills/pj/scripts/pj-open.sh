@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # pj-open.sh — 指定プロジェクトを新規 iTerm2 ウィンドウで開き claude を起動する起動プリミティブ。
 # Orca が動いていれば、iTerm2 ではなく Orca の作業場で開く（pj-orca.sh へ渡す。2026-11-04）。
+# 継続（-c）も Orca の作業場で開き、Orca で開けなければ別の窓へ戻らずに止まる（2026-12-07）。
 #
 # 今いる Claude セッションの中からでも、Bash 経由で「別プロジェクトの新規 claude セッション」を
 # 兄弟ウィンドウとして起動するために使う（現在のウィンドウはそのまま残る）。
@@ -16,8 +17,9 @@
 # Usage:
 #   pj-open.sh <relpath> [-c] [--query "<原文>"]
 #     <relpath>   ~/Projects/ からの相対パス（例: utokyo/CRPC）
-#     -c          新規ではなく直近セッションを継続（claude -c）。既定は新規 claude
-#                 このときは worktree へ振り替えない（後述）
+#     -c          新規ではなく直近セッションを継続する。既定は新規 claude。Orca が動いていれば
+#                 pj-orca.sh --continue（作業場で claude --resume）、動いていなければ窓で claude -c
+#                 （worktree へ振り替えない。後述）
 #     --query     語彙一致では当たらなかった原文。渡すと pj-learn.py が
 #                 「この文でここを選んだ」として憶え、次の類似案件で当たるようになる。
 #                 DIRECT（既に当たっている）経路からは渡さない — pj-go.sh は渡さず、
@@ -32,7 +34,7 @@
 #     --dry-run   ウィンドウを開かず学習もせず、cd 先として決まったパスだけを出して終わる。
 #                 worktree への振り替えは実際に行われる（作られた worktree は自分で片付ける）
 #
-# 終了コード: 0=起動成功 / 1=引数不正 / 2=プロジェクト不在 / 3=pj-orca.sh が理由を出して止めた
+# 終了コード: 0=起動成功 / 1=引数不正 / 2=プロジェクト不在 / 3=Orca が動いているのに開けなかった（理由は標準エラー）
 set -euo pipefail
 
 # Mac と Windows（Git Bash）の差は pj-platform.sh が吸収する。Windows では iTerm2 の代わりに
@@ -83,22 +85,28 @@ if [[ -n "$request" ]] && (( ! continue_session && ! dry_run )); then
     ${prompt_file:+--body-file "$prompt_file"} --file)" || prompt_file=""
 fi
 
-# Orca が動いていれば、iTerm2 の窓ではなく Orca の作業場で開く（pj-orca.sh の冒頭）。
-# 継続（-c）は Orca に同じ場所で再開する手段が無いので、従来どおり iTerm2 で開く。
-# Orca で開けなかったときも iTerm2 へ戻る（起動を止めない）。ただし pj-orca.sh が理由を出して
-# 止めた（終了コード 3。下位フォルダが作業場に入らない等）ときは、iTerm2 へ戻らずに止める。
-if (( ! continue_session && ! dry_run )); then
+# Orca が動いていれば、iTerm2 の窓ではなく Orca の作業場で開く（pj-orca.sh の冒頭）。継続（-c）は
+# pj-orca.sh --continue が直近のセッションを探して作業場で再開する。Orca が動いているのに開けなかった
+# ときは、iTerm2・Windows Terminal へ戻らずに止める（理由は README「4. Orca で開く」）。
+if (( ! dry_run )); then
   pj_orca="$(dirname "${BASH_SOURCE[0]}")/pj-orca.sh"
   if bash "$pj_orca" --check; then
     orca_rc=0
-    bash "$pj_orca" "$relpath" ${prompt_file:+--prompt-file "$prompt_file"} || orca_rc=$?
+    if (( continue_session )); then
+      bash "$pj_orca" --continue "$relpath" ${prompt_file:+--prompt-file "$prompt_file"} || orca_rc=$?
+    else
+      bash "$pj_orca" "$relpath" ${prompt_file:+--prompt-file "$prompt_file"} || orca_rc=$?
+    fi
     if (( orca_rc == 0 )); then
       if [[ -n "$learn_query" ]]; then
         python3 "$(dirname "${BASH_SOURCE[0]}")/pj-learn.py" record "$learn_query" "$relpath" >/dev/null 2>&1 || true
       fi
       exit 0
     fi
-    (( orca_rc != 3 )) || exit 3
+    echo "pj-open.sh: Orca は動いているが $relpath を Orca で開けなかった（理由は上）。別の窓では開かずに止めた" >&2
+    # 終了コード 3 なら pj-orca.sh が依頼文の置き場を出している
+    [[ -n "$prompt_file" && -f "$prompt_file" ]] && (( orca_rc != 3 )) && echo "pj-open.sh: 依頼文は残した: $prompt_file" >&2
+    exit 3
   fi
 fi
 
