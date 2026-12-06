@@ -9,6 +9,8 @@
 #   pj_win <path>      Windows のネイティブの exe に渡す形（C:\…）。Mac ではそのまま返す
 #   pj_find_orca       orca CLI のパスを出す（見つからなければ空）
 #   pj_live_cwds       稼働中の claude の作業フォルダを1行1件で出す（pj_posix の形）
+#   pj_claude_cfgs     claude の設定フォルダ（稼働中のセッションの sessions/ と会話の記録の projects/ を持つ）の
+#                      候補のうち、実在するものを1行1件で出す（pj_posix の形）
 #   pj_claude_home <relpath>  その案件の claude を別の CLAUDE_CONFIG_DIR（専用アカウント）で動かす指定があれば、その
 #                      フォルダを出す。指定が無ければ何も出さず 0。指定があるのに引けなければ 1（呼び出し側は止める）
 #
@@ -69,18 +71,31 @@ pj_find_orca() {
   printf '%s\n' "$c"
 }
 
+# claude の設定フォルダの候補。既定は ~/.claude だが、CLAUDE_CONFIG_DIR で別のフォルダを使う claude もある。
+# Windows で Orca が起動する claude は Orca のプロファイル（%APPDATA%\orca\claude-profiles\<id>\home）を使うので、
+# ~/.claude だけを見ると Orca の作業場の claude を1つも拾えない（2026-12-07、wt-finish.sh の dry-run で
+# 「claude の pid: なし」）。そこで3か所を見る
+pj_claude_cfgs() {
+  local d cands=("$HOME/.claude" "${CLAUDE_CONFIG_DIR:-}")
+  if (( PJ_WIN )) && [[ -n "${APPDATA:-}" ]]; then
+    cands+=("$(pj_posix "$APPDATA")"/orca/claude-profiles/*/home)
+  fi
+  for d in "${cands[@]}"; do
+    [[ -n "$d" ]] || continue
+    d="$(pj_posix "$d")"
+    [[ -d "$d" ]] && printf '%s\n' "$d"
+  done
+  return 0
+}
+
 # Windows で、稼働中の claude のセッションの記録（<pid>.json。pid と作業フォルダを持つ）を読み、
 # tasklist でまだ生きている pid の分だけを出す。mode が cwds なら作業フォルダ、pids なら作業フォルダが
-# <dir> の中にある pid を1行1件で出す。
-# 記録は claude の設定フォルダの sessions/ に書かれる。既定は ~/.claude だが、CLAUDE_CONFIG_DIR で別の
-# フォルダを使う claude もある。Orca が起動する claude は Orca のプロファイル
-# （%APPDATA%\orca\claude-profiles\<id>\home）を使うので、~/.claude/sessions だけを見ると Orca の作業場の
-# claude を1つも拾えない（2026-12-07、wt-finish.sh の dry-run で「claude の pid: なし」）。そこで3か所を見る
+# <dir> の中にある pid を1行1件で出す。記録は設定フォルダ（pj_claude_cfgs）の sessions/ に書かれる
 pj__win_sessions() {
   local mode="$1" root="${2:-}" d dirs=()
-  for d in "$HOME/.claude" "${CLAUDE_CONFIG_DIR:-}" "${APPDATA:+$(pj_posix "$APPDATA")/orca/claude-profiles}"/*/home; do
-    [[ -n "$d" && -d "$(pj_posix "$d")/sessions" ]] && dirs+=("$(pj_win "$(pj_posix "$d")/sessions")")
-  done
+  while IFS= read -r d; do
+    [[ -d "$d/sessions" ]] && dirs+=("$(pj_win "$d/sessions")")
+  done < <(pj_claude_cfgs)
   (( ${#dirs[@]} )) || return 0
   tasklist.exe //FO CSV //NH 2>/dev/null | cut -d, -f2 | tr -cd '0-9\n' > "${TMPDIR:-/tmp}/pj-live-pids.$$" || return 0
   python3 - "$mode" "${TMPDIR:-/tmp}/pj-live-pids.$$" "$(pj_win "$root")" "${dirs[@]}" <<'PY'

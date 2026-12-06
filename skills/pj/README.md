@@ -1,6 +1,7 @@
 # pj の設計
 
 作成日：2026-11-04
+改訂日：2026-12-07
 
 使い方（`/pj` の判定・起動・訂正の手順）は同じフォルダの [SKILL.md](SKILL.md) が正本。この文書は仕組みと、そう作った理由を持つ。
 
@@ -10,7 +11,7 @@
 
 - `scripts/pj-go.sh`：`/pj` の高速パス。索引の更新、判定、DIRECT なら即起動までを1回で行う
 - `scripts/pj-open.sh`：起動の部品。Orca が動いていれば `pj-orca.sh` へ渡し、無ければ新しい窓（Mac は osascript で iTerm2、Windows は Windows Terminal）を開いて `claude` を起動する
-- `scripts/pj-orca.sh`：Orca の作業場で起動する。新規、`claude --resume` での再開（`--resume`）、動いている端末を前に出す（`--focus`）の3つ
+- `scripts/pj-orca.sh`：Orca の作業場で起動する。新規、`claude --resume` での再開（`--resume`）、案件の直近セッションの継続（`--continue`）、動いている端末を前に出す（`--focus`）の4つ
 - `scripts/pj-platform.sh`：Mac と Windows の差をまとめた部品。ほかの bash のスクリプトが読み込む（9章）
 - `scripts/pj-worktree.sh`：新しい窓で開くときに、本体が埋まっていれば worktree へ振り替える。空のまま残った worktree を回収する
 - `scripts/wt-finish.sh`：worktree（pj のもの・Orca の作業場）の成果を既定ブランチへ統合し、片付ける
@@ -96,16 +97,21 @@ related: [紛らわしい近傍プロジェクトの relpath]
 
 ## 4. Orca で開く
 
-- `pj-open.sh` は、Orca に届くか（`orca status`）を確かめてから `pj-orca.sh` を呼ぶ。届かない、または作業場を作れなかったときは iTerm2 で開く。環境変数 `PJ_LAUNCHER=iterm` を置くと Orca を使わない
+- `pj-open.sh` は、Orca に届くか（`orca status`）を確かめてから `pj-orca.sh` を呼ぶ。届かないときだけ iTerm2（Windows では Windows Terminal）で開く。環境変数 `PJ_LAUNCHER=iterm` を置くと Orca を使わない
+- Orca に届くのに開けなかったとき（作業場を作れない、下位フォルダが作業場に入らない、続けるセッションが無い等）は、別の窓へ戻らずに理由を出して止め、終了コード 3 を返す。戻ると Orca の一覧に載らない窓が別の基点で開き、止まったことにも基点の違いにも気づきにくい。依頼文は消さずに残す。どの基点で開いたかは起動の報告の末尾に括弧で出る
 - 作業場は毎回新しく作る（名前は `<フォルダ名>-<月日-時分秒>`）。本体が空いていれば本体で開く `pj-worktree.sh` の振り替えは使わない。終えるときは `wt-finish.sh` が統合し、作業場は `wt-cleanup-later.sh` が裏で Navigator から外す。git でフォルダを消すだけでは Navigator の項目が残り、Orca に消させるとその作業場の端末も閉じられて呼んだ claude も止まるので、セッションの返答が終わって2分たってから、端末の外のプロセスが端末を閉じて `orca worktree rm` を呼ぶ（Mac・Windows とも。待ち方と確かめ直しはスクリプトの冒頭）
 - リポジトリの最上位なら Orca のエージェント起動（`orca worktree create --agent`）を使う。下位フォルダなら、作業場を作ってから端末で `cd <下位フォルダ> && claude` を実行し、そこの `AGENTS.md` を最初から読ませる。Orca のエージェント起動は作業場の最上位でしか始められないため
 - 作業場の基点は、ローカルの既定ブランチと origin のどちらが他方を含むかで選ぶ。Orca の既定は origin（作る前に Orca が fetch する）で、ローカルにしか無いコミット（push 前、または同期が止まって push できないもの）が作業場に入らない。判定はローカルの参照だけで行い、fetch はしない（`pj-worktree.sh` と同じく速度のため）
   - ローカルが進んでいるだけなら、ローカルを基点にする（`--base-branch`）。何も失わない
   - ローカルが遅れているだけなら、origin を基点にする。何も失わない
   - 分岐していれば origin を基点にする。ローカルを基点にすると、origin だけにあるコミットが見えないうえ、終えるとき `wt-finish.sh` がローカルだけのコミットを全部載せ替えて push し、同期を止めている衝突をその作業場で解くことになる。代わりに、開く下位フォルダの中だけに触れるローカルのコミットを cherry-pick で載せる（origin に同じ変更があるものは除く）。1件でも外に触れていれば載せない。本体があとで `pull --rebase` すると、同じ変更として落ちる
-- 下位フォルダが作業場に入らない（未コミット、origin で移動・削除された、載せるべきコミットが外にも触れる）ときは、作業場を作らずに理由を出して止め、終了コード 3 を返す。`pj-open.sh` も iTerm2 へ戻らずに止まる。戻ると Orca の一覧に載らない窓が別の基点で開き、止まったことに気づきにくい。どの基点で開いたかは起動の報告の末尾に括弧で出る
+- 下位フォルダが作業場に入らない（未コミット、origin で移動・削除された、載せるべきコミットが外にも触れる）ときは、作業場を作らない（作った後なら消す）
 - Orca に登録していないリポジトリは、その場で登録する
-- 直近セッションの継続（`pj-open.sh -c`）は Orca に同じ場所で再開する手段が無いので、iTerm2 で開く
+- 直近セッションの継続（`pj-open.sh -c`）は `pj-orca.sh --continue` が受け持つ。作業場は開くたびに別のフォルダになるので、`claude -c`（今のフォルダの最後のセッション）では前の作業場の会話に戻れない。そこで記録（`<設定フォルダ>/projects/*/*.jsonl`。設定フォルダは 9.2「稼働中のセッション」と同じ `pj_claude_cfgs` で、専用アカウントの案件はそのフォルダだけ）を新しい順に見て、作業フォルダがその案件のものである最初の1件を選ぶ。案件のものとみなすのは、本体・今ある worktree・片付いた作業場の置き場（Orca の `<置き場>/<表示名>/*`、pj の `.claude/worktrees/*`）の下で、同じ下位フォルダだったもの
+  - そのセッションが Orca の端末で動いていれば、その端末を前に出す。端末の外（Orca のチャット、Orca の外の窓）で動いていれば（`<設定フォルダ>/sessions/<pid>.json`）再開せずに止める。別の端末で再開すると、2つのプロセスが同じ記録に書き込む
+  - 動いていなければ `claude --resume <ID>` で再開する。作業場が残っていればそこに端末を足し、片付いていれば新しい作業場を作って同じ下位フォルダで再開する
+  - 記録が見つからなければ止める（新しく開くなら `-c` を外す）
+  - Orca が動いていない端末では、従来どおり新しい窓で本体のフォルダの `claude -c` を実行する。本体のフォルダで動いたセッションにしか戻れない
 - 案件ごとに専用の Claude アカウントで動かしたいときは、実行ファイル `~/bin/pj-claude-home`（環境変数 `PJ_CLAUDE_HOME_CMD` で替えられる）を置く。`<コマンド> --project <relpath>` で呼ばれ、`CLAUDE_CONFIG_DIR` にするフォルダを出す（指定の無い案件は何も出さず 0、あるのに引けなければ 0 以外）。値があれば `pj-orca.sh`・`pj-open.sh` は起動する claude だけにそれを付け、そうした案件は Orca の `--agent` 起動ではなく端末の起動を使う（agent 起動は Orca の選択に従うため）。引けなければ別のアカウントで動かさずに終了コード 3 で止める。Orca の選択（Mac 全体に効く）は切り替えない。コマンドが無ければ何もしない。アカウントの値はこのリポジトリに書かず使い手の側に置く
 
 ## 5. 依頼文の受け渡し
@@ -149,12 +155,12 @@ related: [紛らわしい近傍プロジェクトの relpath]
 
 - Git Bash の上で、Mac と同じスクリプトを動かす。差は `scripts/pj-platform.sh` が吸収し、Mac の動きは変えない。2026-11-04 に `311C4W991` で、索引・判定・Windows Terminal と Orca での起動・worktree の振り替えと回収・片付けを確かめた
 - 要るのは Git for Windows（Git Bash・`cygpath`）、Python 3、PowerShell（pwsh、無ければ Windows PowerShell）、Windows Terminal。Orca は `tools/orca/README.md`「2.3. Windows」で入れる
-- 直近セッションの継続（`-c`）と pj リンクは、まだ Windows で試していない
+- 直近セッションの継続（`-c`）は 2026-12-07 に `311C4W991` で Orca の作業場での再開を確かめた。Windows Terminal での継続と pj リンクは、まだ Windows で試していない
 
 ### 9.2. 違う作り
 
 - 窓：Windows Terminal の新しい窓で、起動用の `.ps1` を PowerShell に実行させる。Orca の作業場でも、端末で同じ `.ps1` を実行する（Orca のエージェント起動は使わない）。依頼文と作業フォルダはコマンドの文字列にも引数にも埋め込まず、`.ps1` がファイルから読む。Git Bash からネイティブの exe へ渡す引数は、非 ASCII が崩れることがあるため
 - 受け継いだ変数：`.ps1` は、今のセッションから受け継いだ `CLAUDE_*`・`AI_AGENT` を外してから claude を起動する。Windows の窓と Orca は起動元の環境を受け継ぐので、Claude Code の中から開くと `CLAUDE_CODE_CHILD_SESSION` が残り、開いた先が子のセッション扱いになって記録を残さない（2026-11-04 に「Transcript saving is off」で確認）。利用者やマシンの環境変数に置いた `CLAUDE_*` は外さない
-- 稼働中のセッション：Git Bash の `ps` は MSYS のプロセスしか見えず、`lsof` も無い。Claude Code が稼働中のセッションを作業フォルダごと書く `<設定フォルダ>/sessions/<pid>.json` を読み（設定フォルダは `~/.claude`、`CLAUDE_CONFIG_DIR`、Orca が起動する claude の `%APPDATA%/orca/claude-profiles/*/home` の3か所を見る）、`tasklist` でまだ動いている pid に絞る
+- 稼働中のセッション：Git Bash の `ps` は MSYS のプロセスしか見えず、`lsof` も無い。Claude Code が稼働中のセッションを作業フォルダごと書く `<設定フォルダ>/sessions/<pid>.json` を読み（設定フォルダは `~/.claude`、`CLAUDE_CONFIG_DIR`、Orca が起動する claude の `%APPDATA%/orca/claude-profiles/*/home` の3か所を見る。列挙は `pj-platform.sh` の `pj_claude_cfgs`）、`tasklist` でまだ動いている pid に絞る
 - パスの形：git は `C:/…`、`$HOME` は `/c/…` を返すので、比べる前に `cygpath` で揃える。Python の標準出力は既定で cp932・CRLF になり、bash が日本語と行末を読み違えるので、UTF-8・LF に揃える
 - 片付け：動いているプロセスの作業フォルダは消せない。`wt-finish.sh` は統合と push までを行い、worktree とブランチの片付けは `wt-cleanup-later.sh` を切り離して起動して任せる。それは最初に worktree の外（`$HOME`）へ移り（起動元の作業フォルダを受け継ぐので、移らないと自分で掴んだフォルダを消せない）、起動元の Orca の端末を示す環境変数（`ORCA_TERMINAL_HANDLE` 等）を外し（残すと `orca worktree rm` が「呼び出し元の端末が消す作業場にある」と断り、作業場が Navigator に残る）、セッションが終わるのを待ち（最長24時間）、未コミットも origin に無いコミットも無いことを確かめ直してから消す。Orca の作業場は4章のとおり Orca に消させ、「open in another program」で失敗したら（止めたプロセスがフォルダを手放すまでに間がある）10秒おいてやり直す。記録は `~/.cache/pj/wt-cleanup.log`
