@@ -120,7 +120,7 @@ action-items.md の最優先事項を実施して
 
 - `<relpath>` は必ず `pj-go.sh` の出力（CANDIDATES/CATALOG）に実在する `path` を一字一句そのまま使う。創作・改変しない。
 - 索引に無いプロジェクトは開けない（`AGENTS.md` が索引の要件）。`CATALOG` に見当たらないのに存在するはずだとユーザーが言う場合、そのフォルダに `AGENTS.md` が無い可能性を伝える。
-- `pj-open.sh` は Orca が動いていれば Orca の作業場で、動いていなければ Mac は iTerm2（`osascript` で新規ウィンドウを作る）、Windows は Windows Terminal で開く。どちらも無い端末では開かない。
+- `pj-open.sh` は Orca が動いていれば Orca の作業場で、動いていなければ Mac は iTerm2（`osascript` で新規ウィンドウを作る）、Windows は Windows Terminal で開く。どちらも無い端末では開かない。Orca が動いているのに開けなかったときは別の窓で開かずに理由を出して止まるので、出た理由をそのまま伝える（直近セッションの継続 `-c` も同じ。仕組みは `README.md`「4. Orca で開く」）。
 - 機密プロジェクト（frontmatter `confidential: true`）を候補提示する際も、`purpose`/`boundary` の要約以上の内容はチャットに展開しない。
 
 ## worktree
