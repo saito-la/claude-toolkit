@@ -6,7 +6,7 @@
 # 載るようにするため。入れ方と設定は claude-toolkit の tools/orca/README.md。
 #
 #   pj-orca.sh --check                       Orca で開けるなら 0、開けないなら 1
-#   pj-orca.sh <relpath> [--agent claude|codex] [--prompt-file <file>] [--request "<原文>"]
+#   pj-orca.sh <relpath> [--agent claude|codex [--model <実名>] [--effort <段階>]] [--prompt-file <file>] [--request "<原文>"]
 #   pj-orca.sh --resume <ID> --dir <dir> [--prompt-file <file>]
 #   pj-orca.sh --focus <dir> [--match "<最後の依頼の文>"] [--prompt-file <file>]
 #
@@ -20,6 +20,10 @@
 # CLAUDE_* の変数を外し（pj-platform.sh の PJ_PS_CLEAN_ENV）、依頼文をファイルから読む。
 # Orca を Claude Code の中から起動すると、Orca とその端末が CLAUDE_CODE_CHILD_SESSION を
 # 受け継ぎ、開いた claude が記録を残さないため。端末のシェルは pwsh（無ければ Windows PowerShell）。
+#
+# --model・--effort は --agent codex のときだけ使い、codex のモデルの実名（gpt-6.2-sol など。系統名の sol の
+# ままでは codex が断る）と reasoning effort を渡す。最上位は Orca のエージェント起動へ、下位フォルダは端末の
+# `codex -m <実名> -c model_reasoning_effort=<段階>` へ渡す。省けば codex の既定で起動する。
 #
 # --request は pj に打った原文。行き先の名前だけでなく用件を含んでいれば、振り分けの1行を
 # 付けて最初の指示として渡す（判定は pj-router.py request。開いた先で用件を打ち直さないため）。
@@ -65,10 +69,12 @@ fi
 # 終了の印のある作業場（wt-finish.sh が置く）を、開くついでに裏で閉じる。起動を待たせない
 ( python3 "$SCRIPT_DIR/wt-sweep.py" >/dev/null 2>&1 & ) 2>/dev/null
 
-relpath="" agent="claude" prompt_file="" request="" resume="" dir="" focus="" match=""
+relpath="" agent="claude" model="" effort="" prompt_file="" request="" resume="" dir="" focus="" match=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --agent) agent="${2:-}"; shift 2 ;;
+    --model) model="${2:-}"; shift 2 ;;
+    --effort) effort="${2:-}"; shift 2 ;;
     --prompt-file) prompt_file="${2:-}"; shift 2 ;;
     --request) request="${2:-}"; shift 2 ;;
     --resume) resume="${2:-}"; shift 2 ;;
@@ -80,6 +86,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ "$agent" == "claude" || "$agent" == "codex" ]] || { echo "pj-orca.sh: --agent は claude か codex" >&2; exit 2; }
+[[ -z "$model$effort" || "$agent" == "codex" ]] || { echo "pj-orca.sh: --model・--effort は --agent codex のときだけ" >&2; exit 2; }
 [[ -z "$prompt_file" || -f "$prompt_file" ]] || { echo "pj-orca.sh: 依頼文のファイルが無い: $prompt_file" >&2; exit 2; }
 [[ -z "$resume" || -n "$dir" ]] || { echo "pj-orca.sh: --resume には --dir が要る" >&2; exit 2; }
 [[ -n "$relpath" || -n "$resume" || -n "$focus" ]] || { echo "pj-orca.sh: <relpath>・--resume・--focus のどれかが要る" >&2; exit 2; }
@@ -217,12 +224,12 @@ print(json.load(sys.stdin)["result"]["worktree"]["path"])
 '
 }
 
-run_in() {  # <worktree> <command>
+run_in() {  # <worktree> <command> [端末の題名]
   local sh=()
   if (( PJ_WIN )); then
     if command -v pwsh.exe >/dev/null 2>&1; then sh=(--shell pwsh.exe); else sh=(--shell powershell.exe); fi
   fi
-  "$ORCA" terminal create --worktree "path:$1" --title claude ${sh[@]+"${sh[@]}"} --command "$2" --focus --json >/dev/null 2>&1 \
+  "$ORCA" terminal create --worktree "path:$1" --title "${3:-claude}" ${sh[@]+"${sh[@]}"} --command "$2" --focus --json >/dev/null 2>&1 \
     || { echo "pj-orca.sh: 端末の起動に失敗した（作業場は残っている: $1）" >&2; return 1; }
 }
 
@@ -352,10 +359,15 @@ fi
 # 専用アカウントの案件は、Orca の agent 起動（選択に従う）ではなく端末の起動に CLAUDE_CONFIG_DIR を付ける
 if [[ -z "$sub" && -z "$claude_env" ]] && (( ! PJ_WIN )); then
   args=(--agent "$agent" --surface terminal)
+  [[ -n "$model" ]] && args+=(--model "$model")
+  [[ -n "$effort" ]] && args+=(--effort "$effort")
   [[ -n "$prompt_file" ]] && args+=(--prompt "$(cat "$prompt_file")")
   new_workspace "$root" "$name" ${base_args[@]+"${base_args[@]}"} "${args[@]}" >/dev/null || { echo "pj-orca.sh: 作業場の作成に失敗した" >&2; exit 1; }
 else
   open_workspace
-  run_in "$wt" "$(launch_line "$(pj_posix "$wt")${sub:+/$sub}" "$agent")" || exit 1
+  agent_args=()
+  [[ -n "$model" ]] && agent_args+=(-m "$model")
+  [[ -n "$effort" ]] && agent_args+=(-c "model_reasoning_effort=$effort")
+  run_in "$wt" "$(launch_line "$(pj_posix "$wt")${sub:+/$sub}" "$agent" ${agent_args[@]+"${agent_args[@]}"})" "$agent" || exit 1
 fi
-done_msg "→ $relpath を Orca の作業場 $name で起動しました$base_note"
+done_msg "→ $relpath を Orca の作業場 $name で起動しました${model:+（$agent $model${effort:+/$effort}）}$base_note"
