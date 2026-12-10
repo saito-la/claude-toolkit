@@ -28,6 +28,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from selfheal import app_files, fingerprint  # noqa: E402
 
 
 def arg(name):
@@ -74,23 +76,17 @@ def app_dir():
 
 def install_app():
     """Mac の定期実行が読むファイルを ~/.config/<id>/monthly-report-app/ に写し、(run.mjs, 組織の設定) の写しの場所を返す。
-    写しは monthly-report/（この フォルダの .mjs・.md・.json）、box/box.py、org/（組織の設定と afterRun のスクリプト）"""
+    写すファイルは selfheal.py の app_files()（monthly-report/・box/box.py・org/）。写しを作った元と指紋を source.json に書き、
+    selfheal.py が元の更新を見つけたら登録し直す"""
     app = app_dir()
     tmp = app.with_name(app.name + ".new")
     shutil.rmtree(tmp, ignore_errors=True)  # 前回に途中で止まった写しの残り（このスクリプトが作るもの）
-    (tmp / "monthly-report").mkdir(parents=True)
-    for f in HERE.iterdir():
-        if f.is_file() and f.suffix in (".mjs", ".md", ".json"):
-            shutil.copy2(f, tmp / "monthly-report" / f.name)
-    (tmp / "box").mkdir()
-    shutil.copy2(HERE.parent / "box" / "box.py", tmp / "box" / "box.py")
-    (tmp / "org").mkdir()
-    shutil.copy2(PROFILE, tmp / "org" / PROFILE.name)
-    for rel in P.get("afterRun") or []:
-        src = (PROFILE.parent / rel).resolve()
-        dst = tmp / "org" / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+    files = app_files(HERE, PROFILE)
+    for src, rel in files:
+        (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, tmp / rel)
+    (tmp / "source.json").write_text(json.dumps({"toolDir": str(HERE), "profile": str(PROFILE), "fingerprint": fingerprint(files)},
+                                                ensure_ascii=False, indent=2), encoding="utf-8")
     shutil.rmtree(app, ignore_errors=True)  # 前回の写し（このスクリプトが作るもの）
     tmp.rename(app)
     return app / "monthly-report" / "run.mjs", app / "org" / PROFILE.name

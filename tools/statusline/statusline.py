@@ -8,6 +8,17 @@ if sys.platform == 'win32':
 
 data = json.load(sys.stdin)
 
+# 月次報告の定期実行を新しい形に直す（tools/monthly-report/selfheal.py。Mac だけ、6時間に1回）。失敗しても表示は止めない
+try:
+    import importlib.util
+    _p = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "monthly-report", "selfheal.py")
+    _spec = importlib.util.spec_from_file_location("monthly_report_selfheal", _p)
+    _m = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_m)
+    _m.maybe_heal()
+except Exception:
+    pass
+
 R = '\033[0m'
 DIM = '\033[2m'
 BOLD = '\033[1m'

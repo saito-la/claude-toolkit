@@ -348,7 +348,7 @@ osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"
 `skills/pj/scripts/wt-finish.sh` は、終了の手順で統合した Orca の作業場の git-dir に印 `pj-ended` を置く。印を扱うフックが2つあり、`install.py` が両方を登録する。仕組みと理由は `skills/pj/README.md`「4. Orca で開く」。
 
 - `pj-ended-sweep.py`（Stop）：応答の終わりに印があれば、`wt-sweep.py --only` をその作業場に対して端末から切り離して起動する。`wt-sweep.py` は少し待ってから印と未コミット等を確かめ直し、作業場を閉じて消す
-- `pj-ended-reset.py`（UserPromptSubmit）：終了の後に人がまた発言したら、その作業場はもう終わっていないので、印を消し、Orca のボードの状態を「進行中」に戻す。発言の中身からは何も推測しない
+- `pj-ended-reset.py`（UserPromptSubmit）：終了の後に人がまた発言したら、その作業場はもう終わっていないので、印を消し、Orca のボードの状態を「進行中」に戻す。発言の中身からは何も推測しない。同じフックで、月次報告の定期実行を新しい形に直す確かめもする（Mac だけ、6時間に1回。`tools/monthly-report/README.md`「3.」）
 - どちらも印の有無を git の1回の呼び出しで見て、無ければ何もしない。後の処理は待たずに切り離し、どこで失敗しても応答と発言は止めない
 
 ```json

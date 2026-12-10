@@ -36,9 +36,11 @@ python <claude-toolkit>/tools/monthly-report/register.py --profile <組織の設
 Mac では、動かすのに要るファイル（このフォルダの `.mjs`・`.md`・`.json`、`tools/box/box.py`、組織の設定と `afterRun` のスクリプト）を `~/.config/<id>/monthly-report-app/` に写し、定期実行と `/monthly-claude-report` はその写しを動かす。
 
 - 理由：macOS のプライバシー保護（TCC）は、launchd から起動したプログラムに `~/Desktop`・`~/Documents`・`~/Downloads`・iCloud Drive・外付けのボリュームを読ませない。配布リポジトリをそこに置いた端末では、定期実行が元の場所の `run.mjs` を開けずに毎日 EPERM で止まり、報告が作られない（2026-12 に CRPC の端末で見つかった）。Node.js にフルディスクアクセスを与えても動くが、その Node.js で動くすべてのプログラムに全ファイルを読ませることになるので求めない
-- 写しは `register.py` を実行するたびに作り直す。配布リポジトリを更新したら、組織のインストーラ（`register.py` を呼ぶ）を実行し直す。実行し直すまで、定期実行は前の写しで動く
+- 写しは `register.py` を実行するたびに作り直す。写しを作った元と指紋は写しの `source.json` に書く
+- 配布リポジトリを更新するだけで（インストーラを実行し直さなくても）、写しは新しくなる。Claude Code の中で動くフック（`hooks/pj-ended-reset.py` と `tools/statusline/statusline.py`。install.py が配布リポジトリへのリンクで置き、settings.json に登録している）が、`selfheal.py` を読み込んで6時間に1回確かめ、定期実行が写しを指していない（古い形）か、写しが元と違う（古い写し）ときだけ `register.py` を切り離して動かす。フックは本人のアプリの権限で動くので `~/Desktop` も読める。月次報告が動いている間（`run.lock` がある間）は登録し直さない。確かめの記録は `~/.config/<id>/monthly-report/selfheal.log`
+- 同じ確かめで、claude-toolkit を submodule で持つ配布リポジトリに `submodule.recurse=true` を入れ、次からは `git pull` だけで claude-toolkit の中身も新しくなるようにする
 - 報告を書かせる `claude -p` は各自のフックを切って動かす（`--settings` の `disableAllHooks`）。claude-toolkit の install.py は `~/.claude/hooks` などを配布リポジトリへのリンクで置くので、リポジトリが `~/Desktop` などにあると、定期実行の `claude -p` がフックを読めずに依頼ごと止まるため。フックは報告づくりに要らない
-- 2026-12-10 より前に登録した Mac は、定期実行が元の場所を指したままなので、インストーラを1回実行し直すと写しを動かす形に変わる
+- 2026-12-10 より前に登録した Mac も、配布リポジトリを更新し（submodule の中身まで）、Claude Code で1回発言すれば写しを動かす形に変わる。上の2つのフックのどちらも登録していない端末（2026-12-08 より前に入れ、statusLine を別の仕組みに置き換えた端末）は、インストーラを1回実行し直す
 
 ## 4. 動き
 
