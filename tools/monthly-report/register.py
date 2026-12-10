@@ -10,6 +10,13 @@
 組織の設定（profile）の書き方は README.md と profile.example.json。各自の設定は
 ~/.config/<profile の id>/monthly-report.json に書く。定期実行は毎日動くが、run.mjs が同じ月の報告を
 1回しか作らない。月初めに端末が起動していなかったときも、次に動いたときに前月の分を作る。
+
+Mac では、動かすのに要るファイル（この フォルダ・tools/box/box.py・組織の設定と afterRun のスクリプト）を
+~/.config/<id>/monthly-report-app/ に写し、定期実行はその写しを動かす。macOS のプライバシー保護（TCC）は、
+launchd から起動したプログラムに ~/Desktop・~/Documents・~/Downloads・iCloud Drive・外付けのボリュームを
+読ませないので、配布リポジトリをそこに置いた端末では元の場所の run.mjs を開けずに止まる（EPERM）。
+Node.js にフルディスクアクセスを与えれば読めるが、その Node.js で動くすべてのプログラムに全ファイルを
+読ませることになるので求めない。写しは register.py を実行するたび（配布物のインストーラを実行し直すたび）に作り直す。
 """
 
 import json
@@ -61,6 +68,34 @@ def save(conf):
     CONF.write_text(json.dumps(conf, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def app_dir():
+    return CONF_DIR / "monthly-report-app"
+
+
+def install_app():
+    """Mac の定期実行が読むファイルを ~/.config/<id>/monthly-report-app/ に写し、(run.mjs, 組織の設定) の写しの場所を返す。
+    写しは monthly-report/（この フォルダの .mjs・.md・.json）、box/box.py、org/（組織の設定と afterRun のスクリプト）"""
+    app = app_dir()
+    tmp = app.with_name(app.name + ".new")
+    shutil.rmtree(tmp, ignore_errors=True)  # 前回に途中で止まった写しの残り（このスクリプトが作るもの）
+    (tmp / "monthly-report").mkdir(parents=True)
+    for f in HERE.iterdir():
+        if f.is_file() and f.suffix in (".mjs", ".md", ".json"):
+            shutil.copy2(f, tmp / "monthly-report" / f.name)
+    (tmp / "box").mkdir()
+    shutil.copy2(HERE.parent / "box" / "box.py", tmp / "box" / "box.py")
+    (tmp / "org").mkdir()
+    shutil.copy2(PROFILE, tmp / "org" / PROFILE.name)
+    for rel in P.get("afterRun") or []:
+        src = (PROFILE.parent / rel).resolve()
+        dst = tmp / "org" / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+    shutil.rmtree(app, ignore_errors=True)  # 前回の写し（このスクリプトが作るもの）
+    tmp.rename(app)
+    return app / "monthly-report" / "run.mjs", app / "org" / PROFILE.name
+
+
 def register_windows(node):
     # 日本語のタスク名・引数は PowerShell のスクリプトをファイルに書いてから渡す（引数で渡すと崩れる）
     ps1 = CONF_DIR / "register-monthly-report.ps1"
@@ -88,7 +123,7 @@ def plist_path():
     return Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 
 
-def register_mac(node):
+def register_mac(node, run, profile):
     path_env = os.pathsep.join(dict.fromkeys(
         [str(Path(node).parent), str(Path(load().get("claude") or "/usr/local/bin/claude").parent),
          "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]))
@@ -98,8 +133,8 @@ def register_mac(node):
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>{LABEL}</string>
-  <key>ProgramArguments</key><array><string>{node}</string><string>{HERE / "run.mjs"}</string><string>--profile</string><string>{PROFILE}</string></array>
-  <key>WorkingDirectory</key><string>{HERE}</string>
+  <key>ProgramArguments</key><array><string>{node}</string><string>{run}</string><string>--profile</string><string>{profile}</string></array>
+  <key>WorkingDirectory</key><string>{run.parent}</string>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>{path_env}</string></dict>
   <key>StartCalendarInterval</key><dict><key>Hour</key><integer>10</integer><key>Minute</key><integer>0</integer></dict>
   <key>StandardOutPath</key><string>{log}</string>
@@ -118,6 +153,7 @@ def register_mac(node):
 def unregister_mac():
     subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], capture_output=True)
     plist_path().unlink(missing_ok=True)
+    shutil.rmtree(app_dir(), ignore_errors=True)  # register.py が作った写し
 
 
 def main():
@@ -155,14 +191,16 @@ def main():
         conf["name"] = name
     conf.pop("box", None)  # 2026-12 より前の形（Box のアカウントは profile が持つ）
     conf.pop("repo", None)
+    # Mac は写しを動かす（冒頭の説明）。手で動かすとき（/monthly-claude-report）も同じ写しを使う
+    run, profile = install_app() if system != "Windows" else (HERE / "run.mjs", PROFILE)
     conf.update({"claude": claude, "node": node, "python": sys.executable,
-                 "run": str(HERE / "run.mjs"), "profile": str(PROFILE)})
+                 "run": str(run), "profile": str(profile)})
     gh = which("gh.exe", "gh") if system == "Windows" else which("gh")
     if gh:  # profile.githubIssue で Issue を作るときに使う。定期実行は PATH が短いことがあるので場所を持つ
         conf["gh"] = gh
     save(conf)
 
-    ok, err = register_windows(node) if system == "Windows" else register_mac(node)
+    ok, err = register_windows(node) if system == "Windows" else register_mac(node, run, profile)
     if ok:
         print(f"✅ 毎日 10:00 に前月の報告が済んでいるかを確かめ、無ければ作って Box の {P.get('boxPath', P['boxFolder'])} に置きます（氏名：{conf['name']}）")
         print(f"   Box にログインしていなければ、報告は手元（{CONF_DIR / 'monthly-report' / 'reports'}）に置き、box login {P['boxAccount']} の後の実行でまとめて置きます")
