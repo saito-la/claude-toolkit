@@ -107,6 +107,10 @@ function run(cmd, cmdArgs, { input, cwd, timeout = 120000, env = {} } = {}) {
   return r;
 }
 
+// 報告を書かせる claude -p の引数。ツール・MCP・各自のフックを使わせない。フックを切るのは、報告づくりに要らず、
+// Mac の定期実行では ~/.claude/hooks が ~/Desktop などの配布リポジトリを指すリンクだと読めずに依頼ごと止まるため（README.md「3.」）
+const CLAUDE_ARGS = ["-p", "--tools", "", "--strict-mcp-config", "--settings", JSON.stringify({ disableAllHooks: true }), "--no-session-persistence", "--output-format", "text"];
+
 // 1. 報告を作る
 function generate() {
   if (month < FIRST_MONTH && !opt("--month")) return;
@@ -123,7 +127,7 @@ function generate() {
   const input = prompt + fs.readFileSync(material, "utf8");
   let r;
   try {
-    r = run(conf.claude || "claude", ["-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--output-format", "text"], { input, cwd: work, timeout: 20 * 60 * 1000 });
+    r = run(conf.claude || "claude", CLAUDE_ARGS, { input, cwd: work, timeout: 20 * 60 * 1000 });
   } finally {
     try { fs.unlinkSync(material); } catch {} // 依頼の文の抜粋を手元に残さない
   }
@@ -239,7 +243,7 @@ function syncMerged(mo, monthFolder) {
         `- 使った日数 ${bits.toString(2).replace(/0/g, "").length} 日（端末間の重なりを除く）、セッション ${sessions} 件、動いていた時間 約 ${hours(ms)} 時間、依頼 ${prompts} 件\n` +
         `- 端末に残る最も古い記録：${earliest || "不明"}\n\n# 端末ごとの報告\n\n` +
         got.map((g, i) => `## 端末 ${i + 1}\n\n${g.body.replace(/^#/gm, "###")}\n`).join("\n");
-      const r = run(conf.claude || "claude", ["-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--output-format", "text"], { input, cwd: dir, timeout: 20 * 60 * 1000 });
+      const r = run(conf.claude || "claude", CLAUDE_ARGS, { input, cwd: dir, timeout: 20 * 60 * 1000 });
       body = (r.stdout || "").trim().replace(INCLUDED_RE, "").trim();
       if (r.status !== 0 || !body.startsWith("# AI活用 月次報告") || !body.includes("## 7.")) {
         log(`${mo} の端末 ${got.length} 台分をまとめられませんでした（終了コード ${r.status}）：${(r.stderr || body).trim().slice(0, 300)}`);
