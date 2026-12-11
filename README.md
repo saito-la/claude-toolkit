@@ -122,6 +122,10 @@ python3 vendor/claude-toolkit/install.py --label "<配布元の名前>"
 - `schedule-reply` は Google Calendar/Gmail への書き込み・自動送信を伴うため、配置後も `skills/schedule-reply/scripts/README.md` に沿った個別セットアップ（`config.json`作成・Google認証・Playwright）が別途必要。
 - `email-to-calendar` は初回のみ `skills/email-to-calendar/RULES.example.md` を同ディレクトリの `RULES.md` にコピーして使い始める（差出人別ルールが蓄積されるファイルのため`.gitignore`済み）。
 
+## 複数のエージェントとの併用
+
+Codex CLI・Antigravity CLI（`agy`）などを Claude Code と同じ指示・スキル・検査で使うための原則と移行の手順は [guides/MULTI-HARNESS.md](guides/MULTI-HARNESS.md) が正本。`install.py` が `~/.claude/MULTI-HARNESS.md` に置く。
+
 ## 依存関係
 
 - `markdown-export`：pandoc, python-docx, lxml, pymupdf, Google Chrome（PDF生成）
