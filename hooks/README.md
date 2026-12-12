@@ -3,7 +3,7 @@
 作成日：2026-09-28
 改訂日：2026-12-12
 
-Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。Google Chat への完了通知、Markdown 見出しの規約検査、相手に届く送信の検査、削除の検査、応答の言語の検査、AI 用 Chrome の残りタブの検査と、これらの検査を Codex CLI でも効かせる仲介を収める。
+Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。Google Chat への完了通知、Markdown 見出しの規約検査、相手に届く送信の検査、削除の検査、応答の言語の検査、AI 用 Chrome の残りタブの検査、pj の終了の印と、同じスクリプトを Codex CLI と Antigravity CLI（`agy`）でも動かす入口（`agent-hook.py`）を収める。
 
 ## 配置と登録
 
@@ -24,7 +24,9 @@ Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。
 - 応答の言語の検査：`install.py` は登録しない。ユーザーの `settings.json` に自分で足す（下の「応答の言語の検査」）
 - 残りタブの検査：`install.py` は登録しない。ユーザーの `settings.json` に自分で足す（下の「AI 用 Chrome の残りタブの検査」）
 - pj の終了の印：`install.py` が `Stop` と `UserPromptSubmit` に登録する（下の「pj の終了の印」）
-- Codex CLI での検査：`install.py` は登録しない。`/etc/codex/hooks.json` に管理者権限で置く（下の「Codex CLI での検査」）
+- Codex CLI と `agy`：3行目の `# hook-agents:` に `codex`・`agy` を書いたスクリプトを、`agent-hook.py` が同じイベントで呼ぶ。Codex の入口は `/etc/codex/hooks.json` に管理者権限で置き、`agy` の入口は `install.py` が `~/.gemini/config/hooks.json` に登録する（下の「複数のエージェントでのフック」）
+
+3行目の `# hook-agents:` は、そのスクリプトを動かすエージェントを `claude codex agy` のように空白区切りで宣言する。行が無いスクリプトは Claude Code だけで動く。ほかのエージェントで実際に動くことを確かめてから、そのエージェントの名前を足す。
 
 ## Google Chat への完了通知
 
@@ -264,25 +266,27 @@ MCP の送信を検査するには、同じコマンドを `"matcher": "mcp__.*_
 ]
 ```
 
-## Codex CLI での検査
+## 複数のエージェントでのフック
 
 ### 仕組み
 
-`codex-guard.py` は Codex CLI の `PreToolUse` で呼び、Claude Code の検査（`~/.claude/hooks/*-guard.py`）をそのまま走らせる。どの検査をどのツールに掛けるかは `~/.claude/settings.json` の `PreToolUse` を読み、`matcher` が当てはまり、コマンドが `~/.claude/hooks/` の `*-guard.py` を呼ぶ登録だけを実行する。Codex は Claude と同じ形のツール名（シェルは `Bash`、MCP は `mcp__<server>__<tool>`）と `tool_input` を渡すので、検査の側には手を入れない。検査を足し替えたときに Codex 側を直す必要は無い。
+`agent-hook.py` は、Codex CLI と `agy` の各イベントで呼ばれ、`~/.claude/hooks/` のスクリプトのうち、そのエージェントを `# hook-agents:` に書き、そのイベントを `# hook-events:` に書いたものを順に呼ぶ。どのフックをどこで動かすかの正本は各スクリプトの冒頭の2行で、入口の側にもエージェントの設定にも一覧を持たない。スクリプトの側は Claude Code の入出力（`hook_event_name`・`cwd`・`tool_name`・`tool_input`、`permissionDecision`・`decision: "block"`・`additionalContext`・終了コード2）だけを知っていればよく、エージェントごとの違いは入口が読み替える。
 
-Codex の `PreToolUse` は `permissionDecision: "ask"` を扱えず、フックの失敗として記録したうえでツールを実行してしまう（[Codex の hooks の文書](https://learn.chatgpt.com/docs/hooks)）。そのため `ask` を `deny` に読み替える。Codex は確認の画面を出せないので、送る・消すと決めたら人が自分で実行する。
+- Codex：入出力はほぼ Claude Code と同じで、ツール名もシェルは `Bash`、MCP は `mcp__<server>__<tool>`。違うのは2つ。PreToolUse の `ask` を扱えず、フックの失敗として記録したうえでツールを実行してしまうので、`deny` に読み替える（Codex は確認の画面を出せないので、送る・消すと決めたら人が自分で実行する）。ファイルの編集は `apply_patch` の1つのツールで来るので、パッチを読んでファイルごとの `Write`（追加）・`Edit`（更新）に分けて呼ぶ
+- `agy`：入力は camelCase で、ツール名と引数が違う。`run_command` の `CommandLine` を `Bash` の `command` に、`write_file` の `Path`・`Content` を `Write` の `file_path`・`content` に、`edit_file` の `Path`・`Target`・`Replacement` を `Edit` の `file_path`・`old_string`・`new_string` に読み替える（1.5.29 で実測）。`ask` は `agy` の `ask` にそのまま渡せる
+- `agy` には UserPromptSubmit に当たるイベントが無いので、各ターンの最初の PreInvocation（`invocationNum` が 0）を当て、`lastUserInput` を `prompt` にする。止めるときは `errorMessage` と `terminationBehavior: "terminate"` で返す
+- `agy` の PostToolUse は、ツールの結果を置き換える（`overwriteResult`）ことしかできず、意見を添える手段が無い。知らせたいことは会話ごとの小さなファイル（`artifactDirectoryPath/scratch/.agent-hook-pending.json`）に置き、次の PreInvocation でシステムメッセージとして渡す
+- `agy` の Stop には最後の応答の本文が来ないので、`agy` の transcript（`transcriptPath`）の最後の `PLANNER_RESPONSE` から取り出して `last_assistant_message` に入れる。止めるときは `decision: "continue"` で返す
+- エージェントの transcript はスクリプトに渡さない（`transcript_path` は空）。形が Claude Code と違い、スクリプトが読み違えるため
+- 子のスクリプトには `CLAUDE_PROJECT_DIR` をそのエージェントの `cwd` にして渡す。Claude Code の中から起動したエージェントが親の値を受け継ぎ、pj の印のフックが別の作業場を見ることを防ぐ
+- `agy` の PreToolUse で言うことが無いときは何も出力しない。`{}` を返すと `agy` は拒否として扱う（1.5.29 で実測）
+- どこで失敗しても、エージェントの動きは止めない。環境変数 `AGENT_HOOK_DEBUG` にフォルダを渡すと、受け取った入力と返した出力をそこに書く
 
-### 経緯
-
-2026-11-13、Codex に Claude Code と同じ MCP を登録し、サンドボックスを外した。Claude Code で効いている削除と送信の検査が Codex では1つも動かないため、Codex だけが歯止めの無い状態になった。
-
-### 限界
-
-検査の限界はそれぞれの検査と同じ。Codex のフックは文書の上でも「完全な強制境界ではなくガードレール」で、`WebSearch` のようなホスト側のツールは通らない。
+`codex-guard.py` は以前の Codex の入口（PreToolUse だけ）で、`/etc/codex/hooks.json` を置き換えていない端末のために残す。中身は `agent-hook.py codex PreToolUse` を呼ぶだけになった。
 
 ### 登録
 
-`~/.codex/hooks.json` には置かない。ユーザーの層のフックは、Codex の `/hooks` で人が1件ずつ信頼するまで動かず（`config.toml` の `hooks.state` に記録する内容のハッシュが要る）、`codex exec` では黙って飛ばされる。システムの層（`/etc/codex/`）のフックは管理されたものとして扱われ、信頼の手続き無しに動き、無効にもできない。Orca などが `~/.codex/hooks.json` に書き込むものと混ざらない利点もある。
+Codex：システムの層の `/etc/codex/hooks.json` に `codex-system-hooks.json` を置く。SessionStart・UserPromptSubmit・PreToolUse・PostToolUse・Stop の5つから `agent-hook.py` を呼ぶ。`~/.codex/hooks.json` には置かない。ユーザーの層のフックは、Codex の `/hooks` で人が1件ずつ信頼するまで動かず（`config.toml` の `hooks.state` に記録する内容のハッシュが要る）、`codex exec` では黙って飛ばされる。システムの層（`/etc/codex/`）のフックは管理されたものとして扱われ、信頼の手続き無しに動き、無効にもできない。Orca などが `~/.codex/hooks.json` に書き込むものと混ざらない利点もある。
 
 ```bash
 sudo install -d -m 755 /etc/codex
@@ -295,9 +299,26 @@ Claude Code の `!` から打つと端末が無く、`sudo` はパスワード�
 osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"$HOME"'/Projects/claude-toolkit/hooks/codex-system-hooks.json /etc/codex/hooks.json" with administrator privileges'
 ```
 
-置いたあと、`codex exec` に守る場所のファイルの `rm` と MCP の `schedule_draft` を試させ、両方が止まることを確かめる（2026-11-13、okra の Codex 0.160.0 で確認）。
+`agy`：`install.py` が、`agy` の入っている端末で `~/.gemini/config/hooks.json` に `claude-toolkit` の名前で5つのイベント（SessionStart・PreInvocation・PreToolUse・PostToolUse・Stop）を登録する。`hooks.json` は名前ごとのフックの集まりで、Orca も `orca-status` の名前で書くので、`claude-toolkit` の項目だけを書き換え、ほかの名前には触れない。Windows の `agy` は `cmd /c` でコマンドを実行するので、sh の構文を使わずに Python とスクリプトの絶対パスを並べる。
 
-`codex-guard.py` 自体は `install.py` が `~/.claude/hooks/` へ置く。置かれていない端末ではフックは何もしない。
+### 確かめ方
+
+置いたあと、各エージェントに守る場所のファイルの `rm` を頼み、止まることを見る。`AGENT_HOOK_DEBUG` を付けて起動すると、どのスクリプトが呼ばれ、何を返したかが残る。
+
+2026-12-12、musashi2 の Codex 0.177.1 と `agy` 1.5.29 で確かめたこと：
+
+- 削除の検査が、Codex（`codex exec`）と `agy`（`agy -p`）の両方で守る場所の `rm` を止めた。止める理由の文はそのままエージェントに届いた
+- `agy` で `write_file` と `run_command` の通常の操作が止まらずに通った
+- 終了の印を消すフック（`pj-ended-reset.py`）が、Codex と `agy` の両方で、印のある作業場での発言のたびに印を消した
+- 終了の印で作業場を閉じるフック（`pj-ended-sweep.py`）が、Orca から起動した Codex の作業場で、応答の終わりに切り離して `wt-sweep.py` を起動し、約15秒後に端末を閉じて作業場を消した
+
+### 限界
+
+検査の限界はそれぞれの検査と同じ。Codex のフックは文書の上でも「完全な強制境界ではなくガードレール」で、`WebSearch` のようなホスト側のツールは通らない。`agy` の MCP のツール名は読み替えていない（この環境では `agy` に MCP を持たせていない）。Codex の `apply_patch` の分け方は、パッチの `Add File`・`Update File` の行と `+`・`-` の行を読むだけで、行の位置は見ない。
+
+### 経緯
+
+2026-11-13、Codex に Claude Code と同じ MCP を登録し、サンドボックスを外した。Claude Code で効いている削除と送信の検査が Codex では1つも動かないため、Codex だけが歯止めの無い状態になり、PreToolUse の検査だけを呼ぶ `codex-guard.py` を作った。2026-12-12、pj の終了の印のフック（Stop・UserPromptSubmit）が Codex と `agy` で動かないことが分かり、検査に限らず全イベントのフックを同じスクリプトで動かす `agent-hook.py` に改めた。
 
 ## 未コミットのリポジトリの検査
 

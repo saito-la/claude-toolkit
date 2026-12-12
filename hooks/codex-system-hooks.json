@@ -1,14 +1,64 @@
 {
   "hooks": {
-    "PreToolUse": [
+    "SessionStart": [
       {
-        "matcher": "^(Bash|mcp__.+)$",
+        "matcher": "startup|resume|clear|compact",
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$HOME/.claude/hooks/codex-guard.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\"",
-            "timeout": 30,
-            "statusMessage": "検査（Claude Code のフック）"
+            "command": "f=\"$HOME/.claude/hooks/agent-hook.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\" codex SessionStart",
+            "timeout": 60,
+            "statusMessage": "Claude Code と共通のフック"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/.claude/hooks/agent-hook.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\" codex UserPromptSubmit",
+            "timeout": 60,
+            "statusMessage": "Claude Code と共通のフック"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch|mcp__.+)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/.claude/hooks/agent-hook.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\" codex PreToolUse",
+            "timeout": 60,
+            "statusMessage": "Claude Code と共通のフック"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch|mcp__.+)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/.claude/hooks/agent-hook.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\" codex PostToolUse",
+            "timeout": 60,
+            "statusMessage": "Claude Code と共通のフック"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/.claude/hooks/agent-hook.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\" codex Stop",
+            "timeout": 60,
+            "statusMessage": "Claude Code と共通のフック"
           }
         ]
       }

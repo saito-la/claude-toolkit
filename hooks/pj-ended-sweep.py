@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # hook-events: Stop  （settings.json に要る登録。drift-check が照合する。書式は hooks/README.md「登録」）
+# hook-agents: claude codex agy  （動かすエージェント。agent-hook.py が読む。書式は hooks/README.md「複数のエージェントでのフック」）
 """終了の手順を終えた Orca の作業場を、その応答の終わりに閉じて消す。
 
 wt-finish.sh は、終了の手順で統合した Orca の作業場の git-dir に印 `pj-ended` を置く（skills/pj/README.md

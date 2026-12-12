@@ -125,9 +125,9 @@ Codex の `config.toml` は全文を写したりリンクにしたりしない�
 - Claude Code：`settings.json` の `PreToolUse`。確認（`ask`）と拒否（`deny`）を返せる
 - Codex CLI：`hooks.json`。Claude Code と同じ形のツール名（シェルは `Bash`、MCP は `mcp__<server>__<tool>`）と入力を渡すので、Claude Code の検査のスクリプトをそのまま呼べる。`ask` は扱えず、フックの失敗として記録したうえでツールを実行するので、`deny` に読み替える
 - Codex のユーザーの層（`~/.codex/hooks.json`）のフックは、`/hooks` で人が1件ずつ信頼するまで動かず、`codex exec` では黙って飛ばされる。システムの層（`/etc/codex/hooks.json`、管理者権限で置く）は信頼の手続き無しに動く
-- Antigravity CLI（`agy`）：`hooks.json`（作業場の `.agents/hooks.json`、グローバルの `~/.gemini/config/hooks.json`）。ツール名と入力の形が違う（シェルは `run_command`）ので、読み替えが要る。検査が止めることはまだ確かめていない
+- Antigravity CLI（`agy`）：`hooks.json`（作業場の `.agents/hooks.json`、グローバルの `~/.gemini/config/hooks.json`）。名前ごとのフックの集まりで、イベントは SessionStart・PreInvocation・PostInvocation・PreToolUse・PostToolUse・Stop。入力は camelCase で、ツール名と引数が違う（シェルは `run_command` の `CommandLine`、ファイルは `write_file`・`edit_file`）。UserPromptSubmit は無く、各ターンの最初の PreInvocation が当たる。PreToolUse で `{}` を返すと拒否として扱われ、言うことが無ければ何も出力しない（1.5.29 で実測）
 
-結論：検査の正本は Claude Code の `settings.json` とその先のスクリプトに置き、各エージェントには読み替えの入口だけを置く。置いたら、そのエージェントで実際に止まることを確かめる（4.3）。検査が守る場所の既定に、エージェントの作業場（Orca なら作業場のフォルダ）が入っているかも見る。
+結論：フックの正本は Claude Code 用に書いたスクリプトに置き、どのイベントで動かすか（`# hook-events:`）と、どのエージェントで動かすか（`# hook-agents:`）をスクリプトの冒頭に宣言する。各エージェントには、入力と出力を Claude Code の形と読み替えて宣言どおりにスクリプトを呼ぶ入口だけを置く（claude-toolkit の `hooks/agent-hook.py`）。検査に限らず、終了の処理や通知のフックも同じ入口で動く。置いたら、そのエージェントで実際に止まることを確かめる（4.3）。検査が守る場所の既定に、エージェントの作業場（Orca なら作業場のフォルダ）が入っているかも見る。
 
 ### 2.6. 起動時に読ませる文書
 
@@ -196,9 +196,10 @@ claude mcp list
 
 やること：
 
-1. Codex：Claude Code の検査を読み替えて呼ぶ入口を、システムの層の `/etc/codex/hooks.json` に置く（2.5）。claude-toolkit の `hooks/codex-guard.py` と `hooks/codex-system-hooks.json` がこれに当たり、置き方は [hooks/README.md](../hooks/README.md)「Codex CLI での検査」
-2. `agy`：ツール名と入力の形を読み替える入口を作り、`~/.gemini/config/hooks.json` に登録する
-3. 検査が守る場所の既定に、各エージェントの作業場が入っているかを見る
+1. Codex：入口（`hooks/agent-hook.py`）を5つのイベントから呼ぶ `hooks/codex-system-hooks.json` を、システムの層の `/etc/codex/hooks.json` に置く（2.5）。置き方は [hooks/README.md](../hooks/README.md)「複数のエージェントでのフック」
+2. `agy`：`install.py` が入口を `~/.gemini/config/hooks.json` に登録する
+3. フックのスクリプトごとに、各エージェントで動くことを確かめてから `# hook-agents:` にそのエージェントを足す
+4. 検査が守る場所の既定に、各エージェントの作業場が入っているかを見る
 
 確かめ方：4.3の方法で、各エージェントに守る場所の削除と送信を試させ、止まることを見る。
 
@@ -281,6 +282,6 @@ Codex は `codex debug prompt-input` で、起動時にモデルへ渡る入力�
 
 - `install.py`：`settings.json` に `CLAUDE.md` と `AGENTS.md` を両方読む設定を入れる。`~/Projects` に残る `CLAUDE.md` の件数を出す。Codex と `agy` の status line を Claude Code と同じ見た目にする
 - [agents-md-migrate](../skills/agents-md-migrate/SKILL.md)：段階2の改名とリンクの書き換え
-- `hooks/codex-guard.py`・`hooks/codex-system-hooks.json`：段階5の Codex の入口
+- `hooks/agent-hook.py`・`hooks/codex-system-hooks.json`、`install.py` の `agy` の登録：段階5の Codex と `agy` の入口
 
-まだ入れていないもの：段階3の核の生成と配線、段階4の Codex と `agy` へのスキルの配線、段階5の `agy` の入口、段階6の MCP の生成、段階7の点検。入るまでは、各自の環境の配線のスクリプトで行うか、Claude Code だけで使う。
+まだ入れていないもの：段階3の核の生成と配線、段階4の Codex と `agy` へのスキルの配線、段階6の MCP の生成、段階7の点検。入るまでは、各自の環境の配線のスクリプトで行うか、Claude Code だけで使う。

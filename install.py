@@ -615,6 +615,52 @@ def ensure_agy_statusline(dry: bool, quiet: bool):
     log("✅ agy の status line を設定しました", quiet)
 
 
+AGY_HOOK_NAME = "claude-toolkit"
+AGY_HOOK_EVENTS = ("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop")
+
+
+def agy_hook_spec() -> dict:
+    """agy の hooks.json に置く、Claude Code と共通のフックの入口（hooks/agent-hook.py）の登録。
+
+    どのフックをどのイベントで動かすかは各スクリプトの冒頭の `# hook-agents:` が決め、ここには
+    持たない。agy は Windows では cmd /c でコマンドを実行するので、sh の構文を使わずに Python と
+    スクリプトの絶対パスを並べる。"""
+    script = str(CLAUDE / "hooks" / "agent-hook.py").replace(chr(92), "/")
+    spec = {}
+    for ev in AGY_HOOK_EVENTS:
+        h = {"type": "command", "command": f'{_python_for_agents()} "{script}" agy {ev}', "timeout": 60}
+        spec[ev] = [{"matcher": "*", "hooks": [h]}] if ev in ("PreToolUse", "PostToolUse") else [h]
+    return spec
+
+
+def ensure_agy_hooks(dry: bool, quiet: bool):
+    """agy のグローバルの hooks.json に、Claude Code と共通のフックの入口を登録する（agy が入っている端末だけ）。
+
+    hooks.json は名前ごとのフックの集まりで、Orca などほかの仕組みも自分の名前で書く。ここでは
+    AGY_HOOK_NAME の項目だけを書き、ほかの名前には触れない（hooks/README.md「複数のエージェントでのフック」）。"""
+    if not shutil.which("agy") or not (CLAUDE / "hooks" / "agent-hook.py").exists():
+        return
+    path = Path.home() / ".gemini" / "config" / "hooks.json"
+    try:
+        hooks = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        hooks = {}
+    except json.JSONDecodeError:
+        log("⚠️  agy の hooks.json が読めないため、共通のフックを登録しません", quiet)
+        return
+    want = agy_hook_spec()
+    if hooks.get(AGY_HOOK_NAME) == want:
+        log("ℹ️  agy の共通のフックは登録済みです", quiet)
+        return
+    if dry:
+        log("（dry-run）agy の hooks.json に共通のフックを登録します", quiet)
+        return
+    hooks[AGY_HOOK_NAME] = want
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(hooks, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    log("✅ agy の hooks.json に共通のフックを登録しました", quiet)
+
+
 def _toml_set(lines, table, key, value_line):
     """[table] の key を value_line にする（無ければ区画の末尾、表が無ければ見出しごと末尾へ）。"""
     hdr = next((i for i, l in enumerate(lines) if l.strip() == f"[{table}]"), None)
@@ -1080,6 +1126,7 @@ def main() -> int:
     if has_sl:
         ensure_agy_statusline(a.dry_run, a.quiet)
         ensure_codex_statusline(a.dry_run, a.quiet)
+    ensure_agy_hooks(a.dry_run, a.quiet)
     if not a.no_settings:
         ensure_notify_hooks(a.dry_run, a.quiet)
         ensure_person_protocol_hook(a.dry_run, a.quiet)
