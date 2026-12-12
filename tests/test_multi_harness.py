@@ -55,6 +55,19 @@ class Harness(unittest.TestCase):
         with patch.object(sys, "argv", ["multi", "--mcp", "demo", *args]):
             return self.m.main()
 
+    def test_refresh_only_managed_instructions(self):
+        active = self.cfg.parent / "AGENTS.md"
+        active.write_text(self.m.core(), encoding="utf-8")
+        other = self.home / ".gemini/AGENTS.md"
+        other.write_text("custom", encoding="utf-8")
+        (self.home / ".claude/instructions/test.md").write_text("改訂", encoding="utf-8")
+        with patch.object(sys, "argv", ["multi", "--refresh-instructions"]):
+            self.assertEqual(self.m.main(), 0)
+        self.assertEqual(active.read_text(encoding="utf-8"), self.m.core())
+        self.assertEqual(other.read_text(), "custom")
+        self.assertEqual(self.cfg.read_text(), "# keep")
+        self.assertFalse((self.home / ".agents/skills").exists())
+
     def test_round_trip(self):
         self.assertEqual(self.invoke("--apply"), 1)
         self.assertEqual(self.cfg.read_text(), "# keep")

@@ -34,9 +34,7 @@
 # 中なら）新しい作業場を作って同じ下位フォルダで再開する。--resume <ID> は記録をどのフォルダ
 # からでも読める（scripts/claude-sessions/README.md）。
 #
-# --continue は直近セッションの継続（pj-open.sh -c）。<relpath> の直近のセッションを記録から探し、
-# Orca で動いていれば --focus、動いていなければ --resume と同じく開く。探し方は README「4. Orca で開く」。
-#
+# --continue は共通受付へ委譲する互換入口。
 # --focus は、<dir> を含む作業場で動いている claude の端末を前に出す。同じ作業場に claude が
 # 複数あれば、Orca が覚えている最後の依頼の文が --match と合うものを選ぶ。--prompt-file が
 # あれば、その端末へ依頼文を送る。見つからなければ 1 を返す。
@@ -92,7 +90,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ "$agent" == "claude" || "$agent" == "codex" || "$agent" == "agy" ]] || { echo "pj-orca.sh: --agent は claude / codex / agy" >&2; exit 2; }
-[[ "$agent" == claude || -z "$cont$focus" ]] || { echo "この操作には共通受付が必要" >&2; exit 2; }
+[[ "$agent" == claude || -z "$focus" ]] || { echo "この操作には共通受付が必要" >&2; exit 2; }
 [[ -z "$model$effort" || "$agent" == "codex" ]] || { echo "pj-orca.sh: --model・--effort は --agent codex のときだけ" >&2; exit 2; }
 [[ -z "$prompt_file" || -f "$prompt_file" ]] || { echo "pj-orca.sh: 依頼文のファイルが無い: $prompt_file" >&2; exit 2; }
 [[ -z "$resume" || -n "$dir" ]] || { echo "pj-orca.sh: --resume には --dir が要る" >&2; exit 2; }
@@ -171,10 +169,10 @@ orca_json() { "$ORCA" "$@" --json 2>/dev/null; }
 done_msg() {
   local note=""
   [[ -n "$prompt_file" ]] && { note="（依頼文を渡した）"; rm -f "$prompt_file"; }
-  if (( PJ_WIN )); then
+  if (( PJ_WIN )) && [[ -z "${SSH_CONNECTION:-}" ]]; then
     # 動いている Orca.exe をもう一度起動すると、新しく立ち上がらずに今の窓が前に出る
     local app; app="$(pj_win "$(dirname "$ORCA")/../../Orca.exe")"
-    cmd.exe //c start "" "$app" >/dev/null 2>&1 || true
+    [[ -f "$(pj_posix "$app")" ]] && cmd.exe //c start "" "$app" >/dev/null 2>&1 || true
   elif [[ -z "${SSH_CONNECTION:-}" ]]; then
     # ssh で呼ばれたときは前に出さない。相手の Mac の Orca は画面の無い常駐（orca serve）のことがあり、
     # そこで open -a Orca するとアプリが起動して同じプロファイルを取り合うおそれがある
@@ -226,117 +224,8 @@ print(max(ws, key=len) if ws else "")
 '
 }
 
-# ---- --continue: 案件の直近のセッションを探し、--focus か --resume にする ----
-# claude -c と同じく、開いたフォルダ（作業場の中の同じ下位フォルダ）で最後に書かれた記録を選ぶ。作業場は
-# 開くたびに別のフォルダになるので、今ある worktree に加えて、片付いた作業場の置き場（Orca の
-# <置き場>/<表示名>/*、pj の .claude/worktrees/*）の下で同じ下位フォルダだったものも拾う
 if [[ -n "$cont" ]]; then
-  cont="${cont#/}"; cont="${cont%/}"
-  resolve_claude_env "$cont"
-  root="$(git -C "$PROJECTS/$cont" rev-parse --show-toplevel 2>/dev/null)" \
-    || { echo "pj-orca.sh: git リポジトリではない: $PROJECTS/$cont" >&2; exit 1; }
-  sub="$(git -C "$PROJECTS/$cont" rev-parse --show-prefix 2>/dev/null)"; sub="${sub%/}"
-  # 記録を探す設定のフォルダ。専用アカウントの案件はそのフォルダだけ、ほかは pj_claude_cfgs の全部。
-  # 記録は <設定>/projects、稼働中のセッションは <設定>/sessions にある
-  if [[ -n "$claude_env" ]]; then cfgs="$claude_env"; else cfgs="$(pj_claude_cfgs)"; fi
-  cfgs="$(while IFS= read -r p; do [[ -n "$p" ]] && pj_win "$p"; done <<< "$cfgs")"
-  # 出すのは4行：セッション ID、その作業フォルダ、それを含む今ある作業場（無ければ空）、動いていればその pid（無ければ空）
-  found="$(ROOT="$(pj_win "$root")" SUB="$sub" ORCA="$ORCA" CFGS="$cfgs" \
-    LIVE="$(git -C "$root" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | while IFS= read -r p; do pj_win "$p"; done)" \
-    python3 -c "$PY_PATH"'
-import glob, json, re, subprocess
-E = os.environ
-root, sub = norm(E["ROOT"]), os.path.normcase(os.path.normpath(E["SUB"])) if E["SUB"] else ""
-def lines(k): return [l for l in E.get(k, "").splitlines() if l.strip()]
-live = {norm(p) for p in lines("LIVE")} | {root}
-parents = {norm(os.path.join(root, ".claude", "worktrees"))}
-def orca(*a):
-    out = subprocess.run([E["ORCA"], *a, "--json"], capture_output=True, text=True, encoding="utf-8").stdout
-    return json.loads(out or "{}").get("result", {})
-wts = []
-try:
-    repos = orca("repo", "list").get("repos", [])
-    names = {r["id"]: {r.get("displayName"), os.path.basename(r["path"].rstrip("/"))} - {None} for r in repos}
-    mine = set().union(*[names[r["id"]] for r in repos if norm(r["path"]) == root])
-    wts = orca("worktree", "list").get("worktrees", [])
-    for w in wts:
-        p = os.path.dirname(os.path.normpath(w["path"]))
-        if not w.get("isMainWorktree") and os.path.basename(p) in names.get(w.get("repoId"), ()):
-            parents |= {norm(os.path.join(os.path.dirname(p), n)) for n in mine}
-except Exception:
-    pass
-def ours(cwd):
-    c = norm(cwd)
-    if sub:
-        if not c.endswith(os.sep + sub):
-            return False
-        c = c[:-len(sub) - 1]
-    return c in live or os.path.dirname(c) in parents
-cfgs = lines("CFGS")
-sess = {os.path.join(c, "sessions") for c in cfgs}
-def alive(pid):
-    if os.name == "nt":  # Windows の os.kill(pid, 0) はプロセスを終わらせるので使わない
-        out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH", "/FO", "CSV"], capture_output=True, text=True).stdout
-        return (chr(34) + str(pid) + chr(34)) in out
-    try:
-        os.kill(pid, 0)
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
-def running(sid):
-    for d in sess:
-        for f in glob.glob(os.path.join(d, "*.json")):
-            try:
-                s = json.load(open(f, encoding="utf-8"))
-            except Exception:
-                continue
-            if s.get("sessionId") == sid and isinstance(s.get("pid"), int) and alive(s["pid"]):
-                return str(s["pid"])
-    return ""
-files, seen = [], set()
-# 設定のフォルダどうしで projects を共有している（リンク）ことがあるので、実体で1回ずつ読む
-for d in {norm(os.path.join(c, "projects")) for c in cfgs}:
-    files += glob.glob(os.path.join(d, "*", "*.jsonl"))
-files.sort(key=lambda f: os.path.getmtime(f), reverse=True)
-key = chr(34) + "cwd" + chr(34)
-for f in files:
-    sid = os.path.basename(f)[:-6]
-    if sid in seen or not re.fullmatch("[0-9a-f-]+", sid):
-        continue
-    seen.add(sid)
-    cwd = None
-    with open(f, encoding="utf-8", errors="replace") as fh:
-        for i, line in enumerate(fh):
-            if i > 200:
-                break
-            if key in line:
-                try:
-                    cwd = json.loads(line).get("cwd")
-                except Exception:
-                    continue
-                if cwd:
-                    break
-    if cwd and ours(cwd):
-        ws = [w["path"] for w in wts if not w.get("isMainWorktree") and os.path.isdir(cwd) and under(cwd, w["path"])]
-        print(sid, cwd, max(ws, key=len) if ws else "", running(sid), sep=chr(10))
-        break
-')"
-  [[ -n "$found" ]] || stop "$cont で続けるセッションの記録が無い。新しく開くなら -c を付けずに開く"
-  { IFS= read -r sid; IFS= read -r scwd; IFS= read -r wt; IFS= read -r pid; } <<< "$found"
-  scwd="$(pj_posix "$scwd")"
-  # 動いているセッションを別の端末で再開すると、2つが同じ記録に書き込む。Orca の端末なら前に出し、
-  # そうでなければ（Orca のチャット、Orca の外の窓）止める
-  if [[ -d "$scwd" && -n "$(claude_terminal "$scwd")" ]]; then
-    focus="$scwd"
-  elif [[ -n "$pid" ]]; then
-    stop "直近のセッション $sid はまだ動いている（pid $pid、$scwd）。その窓で続ける"
-  else
-    resume="$sid"
-    # 作業場が残っていればそこで、片付いていれば新しい作業場の同じ下位フォルダで再開する（--resume の流れ）
-    if [[ -n "$wt" ]]; then dir="$scwd"; else dir="$PROJECTS/$cont"; fi
-  fi
+  exec bash "$SCRIPT_DIR/pj-open.sh" "$cont" --agent "$agent" -c ${prompt_file:+--prompt-file "$prompt_file"}
 fi
 
 # ---- --focus: 動いている claude の端末を前に出す ----
@@ -391,8 +280,7 @@ resume_in() {
 # ---- --resume: 作業場の中で claude --resume ----
 if [[ -n "$resume" ]]; then
   [[ "$resume" =~ ^[0-9a-f-]+$ ]] || { echo "pj-orca.sh: セッション ID の形ではない: $resume" >&2; exit 2; }
-  # --continue は作業場を探し済み（空なら片付いている）
-  [[ -n "$cont" ]] || wt="$(workspace_of "$dir")"
+  wt="$(workspace_of "$dir")"
   if [[ -n "$wt" && -d "$dir" ]]; then
     # 作業場の中の dir は、元のリポジトリの位置に直して案件を決める
     top="$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"

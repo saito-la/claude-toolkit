@@ -57,7 +57,7 @@ Claude Code用の汎用Skill・規約集。プロジェクト非依存のツー�
 | [speaker-script](skills/speaker-script/SKILL.md) | 読み原稿の md（1スライド1節・開始の目安の時刻つき）から、iPad で読む読み原稿＋残り時間のタイマーの HTML を作る。デッキの発表者ノートにも同じ md を使える |
 | [claude-usage](skills/claude-usage/SKILL.md) | セッション記録から端末ごとの使用時間・VS Code と CLI の割合・並行数・依頼の数・トークンを CSV に書き出し、複数端末分をまとめて集計 |
 | [assistant](skills/assistant/SKILL.md) | 秘書の仕組みのエンジン。台帳（`action-items.md`）・予定表・Gmail・作業用の Google ドキュメントから、その日にやることを優先順に並べた today.md を作る。使い手ごとの設定と出力はインスタンスのフォルダ（`assistant.json`）に置き、そこで「init」「update」と言うと動く（要・Google の OAuth クライアント） |
-| [pj](skills/pj/SKILL.md) | 作業内容の文から ~/Projects の行き先を選び、Orca の作業場か新しい窓（Mac は iTerm2、Windows は Windows Terminal）で claude を起動する。worktree の統合（wt-finish.sh）も持つ |
+| [pj](skills/pj/SKILL.md) | [共通受付](skills/pj/README.md#共通受付)でClaude・Codex・agyの起動先と会話を選ぶ。worktreeの統合も扱う |
 | [survey-answer](skills/survey-answer/SKILL.md) | 官公庁・学会などの実態調査・アンケートに、組織の資料から回答案を作り、資料で埋まらない設問は照会メールの下書きにし、確認を取ってから入力・送信して控えを残す。組織ごとの情報源の対応はプロジェクト側の文書に持つ |
 | [agents-md-migrate](skills/agents-md-migrate/SKILL.md) | プロジェクトの指示ファイルを `CLAUDE.md` から `AGENTS.md`（Claude Code・Codex・agy が共通に読む名前）へ移す。計画を見せてから git mv・リンクの書き換え・コミットまで行う |
 | [notes-send](skills/notes-send/SKILL.md) | まとめ・行程・チェックリスト・md を、iPhone で読みやすい文字の大きさの Apple Notes のノートにして送る。プレビューで確認を取ってから送り、読み戻して確かめる（macOS のみ） |

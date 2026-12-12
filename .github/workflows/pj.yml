@@ -13,7 +13,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        include:
+          - {os: macos-latest, group: 1, count: 1}
+          - {os: windows-latest, group: 1, count: 4}
+          - {os: windows-latest, group: 2, count: 4}
+          - {os: windows-latest, group: 3, count: 4}
+          - {os: windows-latest, group: 4, count: 4}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     env:
@@ -25,4 +30,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python tests/test_pj_routing.py -v
+      - shell: python
+        working-directory: tests
+        run: |
+          import sys, unittest
+          sys.path.insert(0, ".")
+          from test_pj_routing import Routing
+          tests = list(unittest.defaultTestLoader.loadTestsFromTestCase(Routing))
+          group = tests[${{ matrix.group }} - 1::${{ matrix.count }}]
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(group))
+          raise SystemExit(not group or not result.wasSuccessful())

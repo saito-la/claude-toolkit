@@ -105,7 +105,7 @@ class Routing(unittest.TestCase):
         b = self.base
         d = b / '.claude/projects/demo'
         d.mkdir(parents=True)
-        data = dict(type='user', message=dict(content=TASK), timestamp='2026-12-12T00:00:00Z',cwd=self.cwd)
+        data = dict(type='user', message=dict(content=TASK), timestamp=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),cwd=self.cwd)
         (d / 'aaaa.jsonl').write_text(json.dumps(data,separators=(',',':')))
         with closing(sqlite3.connect(b / '.codex/state_5.sqlite')) as c, c:
             c.execute("insert into threads values('bbbb',?,?,'',?,'cli',0)",(time.time(),self.cwd,TASK))

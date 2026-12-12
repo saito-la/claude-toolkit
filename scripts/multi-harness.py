@@ -229,6 +229,8 @@ def sync_server(sync, home, agent, name, cfg):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--refresh-instructions", action="store_true",
+                        help="導入済みの生成指示だけを再構築する")
     parser.add_argument("--verified", choices=["codex", "agy"], help="実機で検査を確認した現在の環境のみ")
     parser.add_argument("--mcp", action="append", default=[])
     args = parser.parse_args()
@@ -242,6 +244,17 @@ def main():
     if missing:
         raise SetupError("CLAUDE.mdに不足 " + " ".join(missing))
     body = core()
+    if args.refresh_instructions:
+        if args.verified or args.mcp or args.apply:
+            parser.error("指示の再構築は単独で実行する")
+        sync = Sync(True)
+        for home in [*homes(), GEMINI]:
+            path = home / "AGENTS.md"
+            if not path.is_symlink() and read(path).startswith(MARK + NL):
+                sync.instructions(home, body)
+        for issue in sync.issues:
+            print(issue)
+        return int(bool(sync.issues))
     sync.skills()
     sync.hooks(CLAUDE / "settings.json", guards())
     targets = []
