@@ -355,6 +355,33 @@ function extract(section, nativeLines) {
       }, { k: i, sel: SEL });
     }
     await page.waitForTimeout(150);
+    // ::before・::after は DOM に無く走査で拾えない（箇条の記号「◆」、工程表の接続線や丸の中の点が落ちる）。
+    // 計算済みのスタイルを写した実体の <span> に置き換え、疑似要素は消す
+    await page.evaluate(({ k, sel }) => {
+      const sec = document.querySelectorAll(sel)[k - 1];
+      if (!document.getElementById('d2p-nopseudo')) {
+        const st = document.createElement('style');
+        st.id = 'd2p-nopseudo';
+        st.textContent = '[data-d2p-nb]::before{content:none!important}[data-d2p-na]::after{content:none!important}';
+        document.head.appendChild(st);
+      }
+      for (const el of [sec, ...sec.querySelectorAll('*')]) {
+        if (el.matches('[data-d2p-pseudo]')) continue;
+        for (const [which, mark] of [['::before', 'nb'], ['::after', 'na']]) {
+          const cs = getComputedStyle(el, which);
+          const c = cs.content;
+          if (!c || c === 'none' || c === 'normal' || cs.display === 'none') continue;
+          const span = document.createElement('span');
+          span.setAttribute('data-d2p-pseudo', '');
+          for (const p of cs) span.style.setProperty(p, cs.getPropertyValue(p));
+          span.style.setProperty('content', 'normal');
+          const m = /^"(.*)"$/s.exec(c);
+          span.textContent = m ? m[1].replace(/\\([0-9a-fA-F]{1,6}) ?/g, (_, h) => String.fromCodePoint(parseInt(h, 16))) : '';
+          if (which === '::before') el.prepend(span); else el.append(span);
+          el.setAttribute('data-d2p-' + mark, '');
+        }
+      }
+    }, { k: i, sel: SEL });
     const d = await page.evaluate(({ k, sel, nl }) => {
       const sec = document.querySelectorAll(sel)[k - 1];
       return (0, eval)('(' + window.__deck2pptxExtract + ')')(sec, nl);
