@@ -863,7 +863,7 @@ def ensure_notify_hooks(dry: bool, quiet: bool):
     log(f"✅ settings.json の {'・'.join(added)} に完了通知を登録しました", quiet)
 
 
-PERSON_PROTOCOL_CMD = 'cat "$HOME/.claude/PERSON-PROTOCOL.md" "$HOME/.claude/PERSON-PROTOCOL-local.md" 2>/dev/null || true'
+PERSON_PROTOCOL_CMD = 'f="$HOME/.claude/hooks/person-protocol.sh"; [ -f "$f" ] || exit 0; bash "$f"'
 
 
 def ensure_person_protocol_hook(dry: bool, quiet: bool):
@@ -878,10 +878,17 @@ def ensure_person_protocol_hook(dry: bool, quiet: bool):
     except (FileNotFoundError, json.JSONDecodeError):
         settings = {}
     groups = settings.setdefault("hooks", {}).setdefault("SessionStart", [])
-    if any("PERSON-PROTOCOL.md" in str(h.get("command", ""))
+    if any("person-protocol.sh" in str(h.get("command", ""))
            for g in groups if isinstance(g, dict)
            for h in g.get("hooks", []) if isinstance(h, dict)):
         return
+    # 以前の形（settings.json に cat を直接書いた登録）は外す。スクリプトにしたのは、冒頭の宣言
+    # （# hook-agents:）で Codex と agy にも同じものを流すため（hooks/README.md「複数のエージェントでのフック」）
+    for g in groups:
+        if isinstance(g, dict):
+            g["hooks"] = [h for h in g.get("hooks", []) if not (isinstance(h, dict) and
+                          "PERSON-PROTOCOL.md" in str(h.get("command", "")) and str(h.get("command", "")).lstrip().startswith("cat "))]
+    groups[:] = [g for g in groups if not (isinstance(g, dict) and not g.get("hooks"))]
     groups.append({"matcher": "startup|resume|clear|compact",
                    "hooks": [{"type": "command", "command": PERSON_PROTOCOL_CMD}]})
     if dry:

@@ -3,7 +3,7 @@
 
 使い方（各エージェントの hooks.json から呼ばれる）：
 
-  agent-hook.py codex <Codex のイベント名>   # SessionStart・UserPromptSubmit・PreToolUse・PostToolUse・Stop
+  agent-hook.py codex <Codex のイベント名>   # SessionStart・UserPromptSubmit・PreToolUse・PostToolUse・Stop・SessionEnd
   agent-hook.py agy   <agy のイベント名>     # SessionStart・PreInvocation・PreToolUse・PostToolUse・Stop
 
 どのフックをどのイベントで動かすかの正本は、各スクリプトの冒頭の2行で、ここには一覧を持たない。

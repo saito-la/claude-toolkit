@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # hook-events: PreToolUse[Bash] PostToolUse[Bash] PostToolUseFailure[Bash] Stop  （settings.json に要る登録。drift-check が照合する。書式は hooks/README.md「登録」）
+# hook-agents: claude codex agy  （動かすエージェント。agent-hook.py が読む。書式は hooks/README.md「複数のエージェントでのフック」）
 """AI 操作用の常駐 Chrome（CDP）に、このセッションが開いたまま残したタブを Stop で検出する。
 
 instructions/tools.md「ブラウザのタブの後始末」を機械で支える歯止め。自動では閉じない

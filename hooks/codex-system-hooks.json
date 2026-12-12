@@ -8,7 +8,8 @@
             "type": "command",
             "command": "f=\"$HOME/.claude/hooks/agent-hook.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\" codex SessionStart",
             "timeout": 60,
-            "statusMessage": "Claude Code と共通のフック"
+            "statusMessage": "Claude Code と共通のフック",
+            "additionalContextLimit": 16000
           }
         ]
       }
@@ -58,6 +59,18 @@
             "type": "command",
             "command": "f=\"$HOME/.claude/hooks/agent-hook.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\" codex Stop",
             "timeout": 60,
+            "statusMessage": "Claude Code と共通のフック"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$HOME/.claude/hooks/agent-hook.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\" codex SessionEnd",
+            "timeout": 3,
             "statusMessage": "Claude Code と共通のフック"
           }
         ]

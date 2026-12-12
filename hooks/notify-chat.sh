@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # hook-events: Stop  （settings.json に要る登録。drift-check が照合する。書式は hooks/README.md「登録」）
+# hook-agents: claude codex agy  （動かすエージェント。agent-hook.py が読む。書式は hooks/README.md「複数のエージェントでのフック」）
 # 依頼された処理が全部終わったことを Google Chat のスペースへ知らせる（Stop フックから呼ぶ）。
 #
 # 既定では鳴らない。「終わったら通知して」と頼まれたときだけ、Claude が
@@ -50,7 +51,13 @@ send_now() {
   sumline=""
   [ -n "$summary" ] && sumline="\n$summary"
 
-  body="{\"text\":\"✅ Claude ${label} — ${host} / ${proj} $(date '+%H:%M')${sumline}\"}"
+  # どのエージェントの完了か。agent-hook.py が Codex・agy から呼ぶときは AGENT_HOOK_AGENT に名前が入る
+  case "${AGENT_HOOK_AGENT:-}" in
+    codex) who="Codex" ;;
+    agy) who="agy" ;;
+    *) who="Claude" ;;
+  esac
+  body="{\"text\":\"✅ ${who} ${label} — ${host} / ${proj} $(date '+%H:%M')${sumline}\"}"
 
   # 本文は引数ではなくファイルで渡す。Git Bash からネイティブの curl.exe へ引数を渡すと
   # 非 ASCII が ANSI コードページを経て壊れる（2026-08-30 実測：日本語と絵文字が
