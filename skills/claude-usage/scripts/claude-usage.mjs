@@ -7,7 +7,7 @@
 //
 //   node claude-usage.mjs export  --machine <端末名> --out <DIR> [--idle-min 5] [--agent all|claude|codex|agy]
 //   node claude-usage.mjs summary --in <DIR> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--daily-out <CSV>]
-//                                 [--project <作業フォルダの名前の一部>] [--gap-min <分>]
+//                                 [--project <作業フォルダの名前の一部>] [--account <メールの一部>] [--run <印>] [--gap-min <分>]
 //
 // export は手元の記録から <DIR>/<端末名>-sessions.csv と <DIR>/<端末名>-spans.csv（Claude Code）、
 // <DIR>/<端末名>-codex-*.csv・<DIR>/<端末名>-agy-*.csv（Codex・agy）を書く（BOM 付き UTF-8、どれも agent の列を持つ）。
@@ -401,7 +401,26 @@ function scan(idleMs, agent) {
 const SESSION_COLS = [
   "machine", "agent", "session_id", "project", "entrypoint", "category", "version", "first", "last", "active_min",
   "prompts", "subagent_msgs", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens", "models",
+  "account", "run",
 ];
+
+// セッションのアカウントの台帳（claude-toolkit の hooks/session-account.py が書く）。Orca の管理アカウントは記録を
+// ~/.claude/projects に共有するので、記録だけではアカウントが分からない。台帳が無ければ列は空のまま
+function sessionAccounts() {
+  const m = new Map();
+  const f = path.join(os.homedir(), ".local", "state", "claude-usage", "session-accounts.tsv");
+  let text = "";
+  try { text = fs.readFileSync(f, "utf8"); } catch { return m; }
+  for (const line of text.split("\n")) {
+    const [sid, , email, run] = line.split("\t");
+    if (!sid) continue;
+    const cur = m.get(sid);
+    // 同じセッションを別のアカウントで再開したら、両方を ; でつなぐ
+    if (!cur) m.set(sid, { account: email || "", run: run || "" });
+    else if (email && !cur.account.split(";").includes(email)) cur.account = cur.account ? cur.account + ";" + email : email;
+  }
+  return m;
+}
 const SPAN_COLS = [
   "machine", "agent", "session_id", "category", "start", "end", "prompts",
   "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens",
@@ -428,7 +447,8 @@ function cmdExport(a) {
     const now = new Set(res.sessions.map((s) => s.session_id));
     const keptS = readCsv(sFile).filter((r) => !now.has(r.session_id)).map((r) => ({ ...r, agent: r.agent || agent }));
     const keptP = readCsv(pFile).filter((r) => !now.has(r.session_id)).map((r) => ({ ...r, agent: r.agent || agent }));
-    const sessions = [...keptS, ...res.sessions.map((s) => ({ machine, agent, ...s }))].sort((x, y) => (x.first < y.first ? -1 : 1));
+    const acct = agent === "claude" ? sessionAccounts() : new Map();
+    const sessions = [...keptS, ...res.sessions.map((s) => ({ machine, agent, ...s, ...(acct.get(s.session_id) || {}) }))].sort((x, y) => (x.first < y.first ? -1 : 1));
     const spans = [...keptP, ...res.spans.map((s) => ({ machine, agent, ...s }))].sort((x, y) => (x.start < y.start ? -1 : 1));
     writeCsv(sFile, SESSION_COLS, sessions);
     writeCsv(pFile, SPAN_COLS, spans);
@@ -500,14 +520,15 @@ function cmdSummary(a) {
     rows = rows.filter((r) => r.agent === String(a.agent));
     if (!rows.length) die(`エージェント ${a.agent} の記録が無い`);
   }
-  if (a.project && a.project !== true) {
-    // spans には作業フォルダが無いので、sessions の project で絞る
-    const proj = new Map();
+  // spans には作業フォルダ・アカウント・run が無いので、sessions の列で絞る
+  for (const col of ["project", "account", "run"]) {
+    if (!a[col] || a[col] === true) continue;
+    const val = new Map();
     for (const n of fs.readdirSync(a.in).filter((x) => x.endsWith("-sessions.csv")))
-      for (const r of readCsv(path.join(a.in, n))) proj.set(r.machine + "/" + r.session_id, r.project || "");
-    const want = String(a.project);
-    rows = rows.filter((r) => (proj.get(r.machine + "/" + r.session_id) || "").includes(want));
-    if (!rows.length) die(`project に「${want}」を含むセッションが無い`);
+      for (const r of readCsv(path.join(a.in, n))) val.set(r.machine + "/" + r.session_id, r[col] || "");
+    const want = String(a[col]);
+    rows = rows.filter((r) => (val.get(r.machine + "/" + r.session_id) || "").includes(want));
+    if (!rows.length) die(`${col} に「${want}」を含むセッションが無い`);
   }
   const gapMin = a["gap-min"] && a["gap-min"] !== true ? Number(a["gap-min"]) : 0;
   if (Number.isNaN(gapMin) || gapMin < 0) die("--gap-min は0以上の数");
@@ -581,4 +602,4 @@ const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
 if (cmd === "export") cmdExport(args);
 else if (cmd === "summary") cmdSummary(args);
-else die("使い方: claude-usage.mjs export --machine <端末名> --out <DIR> [--agent all|claude|codex|agy] | summary [--agent <名前>] --in <DIR> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--daily-out <CSV>] [--project <名前の一部>] [--gap-min <分>]");
+else die("使い方: claude-usage.mjs export --machine <端末名> --out <DIR> [--agent all|claude|codex|agy] | summary [--agent <名前>] --in <DIR> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--daily-out <CSV>] [--project <名前の一部>] [--account <メールの一部>] [--run <印>] [--gap-min <分>]");

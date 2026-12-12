@@ -934,6 +934,33 @@ def ensure_pj_ended_hook(dry: bool, quiet: bool):
     log(f"✅ settings.json の {'・'.join(added)} に終了の印のフックを登録しました", quiet)
 
 
+SESSION_ACCOUNT_CMD = 'f="$HOME/.claude/hooks/session-account.py"; [ -f "$f" ] || exit 0; python3 "$f"'
+
+
+def ensure_session_account_hook(dry: bool, quiet: bool):
+    """セッションのアカウントの台帳のフック（hooks/session-account.py）を settings.json に登録する
+    （hooks/README.md「セッションのアカウントの台帳」）。Orca の管理アカウントは記録を ~/.claude/projects に
+    共有するので、これが無いと claude-usage でアカウントごとの消費を分けられない。既に登録があれば触らない。
+    """
+    path = CLAUDE / "settings.json"
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        settings = {}
+    groups = settings.setdefault("hooks", {}).setdefault("SessionStart", [])
+    if any("session-account.py" in str(h.get("command", ""))
+           for g in groups if isinstance(g, dict)
+           for h in g.get("hooks", []) if isinstance(h, dict)):
+        return
+    groups.append({"matcher": "startup|resume",
+                   "hooks": [{"type": "command", "command": SESSION_ACCOUNT_CMD}]})
+    if dry:
+        log("（dry-run）settings.json の SessionStart にセッションのアカウントの台帳を登録します", quiet)
+        return
+    path.write_text(json.dumps(settings, indent=2, ensure_ascii=False), encoding="utf-8")
+    log("✅ settings.json の SessionStart にセッションのアカウントの台帳を登録しました", quiet)
+
+
 def ensure_claude_md(inst, dry: bool):
     """instructions/ を読ませる @行を ~/.claude/CLAUDE.md に用意する。
 
@@ -1150,6 +1177,7 @@ def main() -> int:
         ensure_notify_hooks(a.dry_run, a.quiet)
         ensure_person_protocol_hook(a.dry_run, a.quiet)
         ensure_pj_ended_hook(a.dry_run, a.quiet)
+        ensure_session_account_hook(a.dry_run, a.quiet)
         ensure_agents_md_setting(a.dry_run, a.quiet)
         ensure_retention_setting(a.dry_run, a.quiet)
     if a.git_default_branch:

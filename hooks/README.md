@@ -225,6 +225,12 @@ MCP の送信を検査するには、同じコマンドを `"matcher": "mcp__.*_
 
 `guides/PERSON-PROTOCOL.md`（人名の漢字・役職を推測しない等の規則）と、あれば `PERSON-PROTOCOL-local.md` を、`SessionStart` の matcher `startup|resume|clear|compact` で標準出力に出し、文脈へ流し込む。中身は `person-protocol.sh`（`cat` するだけ）で、`install.py` の `ensure_person_protocol_hook` が登録する。以前の `cat` を `settings.json` に直接書いた登録は、同じ関数が外して置き換える。スクリプトにしたのは、冒頭の宣言で Codex と `agy` にも同じものを渡すため（2026-12-12、下の「複数のエージェントでのフック」）。要約（compact）を含めるのは、指示ファイルから読ませた規則が要約の後に埋もれるため（下の「応答の言語の検査」の経緯と同じ）。2026-11-29 まで配布先では登録されず、齋藤の環境でも要約のときには読み直していなかった。
 
+## セッションのアカウントの台帳
+
+`session-account.py` が、Claude Code のセッションの起動と再開（`SessionStart` の `startup|resume`）のたびに、セッション ID・時刻・ログインのメール・run を `~/.local/state/claude-usage/session-accounts.tsv` に1行足す。メールは起動のときの `CLAUDE_CONFIG_DIR`（無ければ `~`）の `.claude.json` から読む。run は無人の仕組みの印で、秘書の仕組み（`headless.mjs` が `ASSISTANT_HEADLESS` を付ける）のセッションは `assistant`、人が開いたものは空。`claude-usage` スキルの export がこれを sessions.csv の `account`・`run` の列に写す。
+
+置いた理由：Orca の管理アカウントは、どのアカウントで起動しても記録を `~/.claude/projects` に共有するので、記録だけではアカウントごとの消費を分けられない（2026-12-12、Orca 1.4.306 で確かめた）。`install.py` の `ensure_session_account_hook` が登録する。台帳を置く前のセッションの列は空のまま。
+
 ## 応答の言語の検査
 
 ### 仕組み
