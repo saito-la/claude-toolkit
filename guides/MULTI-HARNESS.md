@@ -76,6 +76,7 @@ Claude Code
 
 - `~/.claude/CLAUDE.md` を読み、`@path` の import を展開する。断片に分けて import で並べる形（ルーター）が使える
 - このファイルの名前は `AGENTS.md` に変えない。プロジェクトの指示の移行とは別のもの
+- `~/.agents/AGENTS.md` は読まない（2.1.332、2026-12-12 に `~/.claude` と Orca のプロファイルの両方で、合言葉で確かめた）。Claude Code に読ませるなら、ルーターから import する
 
 Codex CLI
 
@@ -94,6 +95,7 @@ Antigravity CLI（`agy`）
 Claude Code
 
 - スキルは `~/.claude/skills/<名前>/SKILL.md`。フォルダごとのシンボリックリンクを読む
+- `~/.agents/skills/` も、作業場の `.agents/skills/` も読まない。作業場の `.claude/skills/` は読む（2.1.332、2026-12-12 に試験用のスキルで確かめた）
 - コマンドは `~/.claude/commands/<名前>.md` の1ファイル。ほかのエージェントに同じ仕組みは無い
 
 Codex CLI
