@@ -51,7 +51,9 @@ Claude Code
 - 起動したフォルダとその上に、プロジェクトの `CLAUDE.md`（`CLAUDE.local.md`・`.claude/CLAUDE.md` も同じ）が1つでもあると、親子の `AGENTS.md` を全部読まない
 - `settings.json` の `"pluginConfigs": {"cc-plugin-agents-md@builtin": {"options": {"instructionFiles": "claude-md-and-agents-md"}}}` で両方を読む。`/config` の Project instructions に当たる
 - サブフォルダの指示は、そのフォルダのファイルに触れた時点で読み込まれる
-- 2.1.332 で、合言葉を書いたファイルを置いて `claude -p` に答えさせて確かめた
+- 利用者のグローバルの指示（`~/.claude/CLAUDE.md`）は、上の「`CLAUDE.md` が1つでもあると」に数えない。`~/.claude` を設定の置き場にして起動すると、`CLAUDE.md` の無いプロジェクトの `AGENTS.md` は既定のままで読まれる
+- 例外は、設定の置き場を `CLAUDE_CONFIG_DIR` で別のフォルダにし、そこのグローバルの指示が `@~/.claude/CLAUDE.md` を import している場合（Orca のアカウントごとのプロファイルがこの形）。この形では、プロジェクトに `CLAUDE.md` が無くても、既定のままでは `AGENTS.md` がホームの中でも外でも読まれない。両方を読む設定を入れると読まれる。どの条件が効いているかまでは切り分けていない
+- 2.1.332 で、合言葉を書いたファイルを置いて `claude -p` に答えさせて確かめた（Orca のプロファイルの形は 2026-12-12、各条件2回）
 
 Codex CLI
 
@@ -66,7 +68,7 @@ Antigravity CLI（`agy`）
 - 1ファイル 24,000 バイトまで（include を展開した後）。毎回読む規則とグローバルの規則で合わせて 20,000 トークンの枠があり、超えた分はパスだけの案内に格下げされる（1.5.18 の同梱の文書）
 - `@[ラベル](絶対パス)` の include は展開する。Claude Code の `@path` は展開しない
 
-結論：プロジェクトの指示は `AGENTS.md` を正本にし、`CLAUDE.md` は置かない。`AGENTS.md` の中に `@path` の import を書かない。サブフォルダの規則が要る作業は、`agy` ではそのフォルダで起動する。
+結論：プロジェクトの指示は `AGENTS.md` を正本にし、`CLAUDE.md` は置かない。`AGENTS.md` の中に `@path` の import を書かない。Claude Code の両方を読む設定は、移し終えた後も外さない（Orca のプロファイルのような形では、外すと `AGENTS.md` が読まれなくなる）。設定の置き場が複数あるなら、そのすべての `settings.json` に入れる。サブフォルダの規則が要る作業は、`agy` ではそのフォルダで起動する。
 
 ### 2.2. グローバルの指示
 
@@ -82,7 +84,7 @@ Codex CLI
 
 Antigravity CLI（`agy`）
 
-- `~/.gemini/GEMINI.md`・`~/.gemini/AGENTS.md` と、`~/.gemini/config/` の下の同名のファイルを読む。同じ実体へのシンボリックリンクは1回だけ入る（1.5.18 の変更履歴。この置き場の実測は未）
+- `~/.gemini/GEMINI.md`・`~/.gemini/AGENTS.md`・`~/.gemini/config/GEMINI.md`・`~/.gemini/config/AGENTS.md` の4つを全部読み、プロジェクトの `AGENTS.md` も併せて読む。`~/.gemini/AGENTS.md` をほかの場所のファイルへのシンボリックリンクにしても読む（1.5.18、2026-12-12 に合言葉で確かめた）。同じ実体へのリンクが複数あっても1回だけ入る（1.5.18 の変更履歴）
 - 1ファイル 24,000 バイトまでの上限は、グローバルの規則にも当たる
 
 結論：毎回効かせる規則だけを集めた核を作り、24,000 バイト未満に収める。Claude Code はルーターから核と詳細の断片を両方 import し、Codex と `agy` は核の1本をシンボリックリンクで読む。核の中に import を書かない（Codex で展開されない）。
@@ -101,10 +103,10 @@ Codex CLI
 
 Antigravity CLI（`agy`）
 
-- 作業場の `.agents/skills/`、グローバルの `~/.gemini/config/skills/`、`skills.json` の `entries` に書いたフォルダを読む
-- シンボリックリンクのスキルのフォルダは無視する。`~/.gemini/config/skills.json` で、スキルの実体を並べた親のフォルダを指すと読む（1.5.9 で確かめた。作業場の `.agents/skills.json` では読めなかった）
+- 作業場の `.agents/skills/`、グローバルの `~/.gemini/config/skills/` と `~/.agents/skills/`、`skills.json` の `entries` に書いたフォルダを読む
+- `~/.gemini/config/skills/` と `~/.agents/skills/` に置いた、フォルダへのシンボリックリンクを読む（1.5.18、2026-12-12 に試験用のスキルで確かめた）。1.5.9 ではリンクのフォルダを無視したので、古い版では `~/.gemini/config/skills.json` で実体を並べた親のフォルダを指す
 
-結論：スキルの実体は git のリポジトリの中のフォルダに置き、各エージェントの置き場からはそのエージェントが読める形（フォルダのリンク、`skills.json` の参照）で見せる。1ファイルのコマンドは、本体をスキルへ移していく。移すまでの間は、コマンドの本体を読むよう案内するだけの入口を生成して Codex に見せる。
+結論：スキルの実体は git のリポジトリの中のフォルダに置き、各エージェントの置き場からはフォルダへのリンクで見せる。Codex と `agy` はどちらも `~/.agents/skills/` を読むので、そこに1組のリンクを置けば両方に効く。Claude Code は `~/.claude/skills/` に置く。1ファイルのコマンドは、本体をスキルへ移していく。移すまでの間は、コマンドの本体を読むよう案内するだけの入口を生成して見せる。
 
 ### 2.4. MCP
 
@@ -152,7 +154,7 @@ claude mcp list
 
 やること：
 
-1. Claude Code を 2.1.277 以降にし、`settings.json` に両方を読む設定（2.1）を入れる。移行の途中で `CLAUDE.md` と `AGENTS.md` が混ざっても指示が落ちないようにするため。claude-toolkit の `install.py` がこれを入れる
+1. Claude Code を 2.1.277 以降にし、`settings.json` に両方を読む設定（2.1）を入れる。移行の途中で `CLAUDE.md` と `AGENTS.md` が混ざっても指示が落ちないようにするためで、移し終えた後も外さない（2.1 の例外）。claude-toolkit の `install.py` がこれを入れる。Orca のように設定の置き場を別に持つ道具を使うなら、その置き場の `settings.json` にも入っているかを見る
 2. 各リポジトリで `CLAUDE.md` を `git mv` で `AGENTS.md` に替え、ファイル名を指すリンクと文言を直す。claude-toolkit のスキル [agents-md-migrate](../skills/agents-md-migrate/SKILL.md) が計画の表示から改名・コミットまで行う
 3. 同じフォルダに両方あるものは中身を1本にまとめる
 4. `CLAUDE.md` の名前で指示ファイルを探している自作の道具（索引作り、点検のスクリプト）を、`AGENTS.md` を読み、無ければ `CLAUDE.md` を読む形に直す
@@ -181,9 +183,8 @@ claude mcp list
 やること：
 
 1. スキルの実体が git のリポジトリの中にあることを確かめる。`~/.claude/skills` に直接置いた実体のフォルダは、リポジトリへ移してリンクに替える
-2. Codex：実体のフォルダへのリンクを `~/.codex/skills/` に置く
-3. `agy`：`~/.gemini/config/skills.json` の `entries` に、実体を並べた親のフォルダを書く
-4. 1ファイルのコマンドは、使う頻度の高いものから本体をスキル（`<名前>/SKILL.md`）へ移す。移すまでは、description と「本体の md を読んで従う」の1文だけの入口を生成して Codex に置く
+2. Codex と `agy`：実体のフォルダへのリンクを `~/.agents/skills/` に置く（2.3）。`agy` 1.5.9 以前を使う端末では、`~/.gemini/config/skills.json` の `entries` に実体を並べた親のフォルダを書く
+3. 1ファイルのコマンドは、使う頻度の高いものから本体をスキル（`<名前>/SKILL.md`）へ移す。移すまでは、description と「本体の md を読んで従う」の1文だけの入口を生成して置く
 
 確かめ方：各エージェントで、スキルの一覧に期待する本数が出ること（`agy -p` にスキルの一覧を答えさせる、Codex の `/skills`）。
 
@@ -219,7 +220,9 @@ claude mcp list
 
 - 共通：自分が書くリポジトリに `CLAUDE.md`・`CLAUDE.local.md`・`.claude/CLAUDE.md` が残っていないか
 - Codex：`config.toml` の正本のキーの値、MCP の名前、スキルのリンク先、`/etc/codex/hooks.json` が正本と一致するか。検査の入口に模擬の入力を渡して `deny` が返るか
-- `agy`：`~/.gemini/AGENTS.md` が核（または生成物）を指しているか。生成物が今の断片から作り直したものと一致するか。`skills.json` の指す先が実在するか
+- Claude Code：設定の置き場（`~/.claude` と、Orca のプロファイルなどほかの置き場）のすべての `settings.json` に、両方を読む設定が入っているか
+- `agy`：`~/.gemini/AGENTS.md` が核（または生成物）を指しているか。生成物が今の断片から作り直したものと一致するか
+- 共通のスキル：`~/.agents/skills/` のリンクが Claude Code のスキルと名前で揃い、リンク先が実在するか
 
 完了の条件：わざと1つ外した端末で、点検が外れを報告する。
 
@@ -255,10 +258,11 @@ Codex は `codex debug prompt-input` で、起動時にモデルへ渡る入力�
 
 ## 5. 落とし穴
 
-- 階層のどこかに `CLAUDE.md` が1つ残ると、Claude Code は既定で `AGENTS.md` を全部読まない。移行の途中は両方を読む設定を入れておく
+- 階層のどこかに `CLAUDE.md` が1つ残ると、Claude Code は既定で `AGENTS.md` を全部読まない。両方を読む設定を入れておく
+- Orca のプロファイルのように `CLAUDE_CONFIG_DIR` を別にした起動では、プロジェクトに `CLAUDE.md` が無くても既定のままでは `AGENTS.md` が読まれない。両方を読む設定は移行の後も外さず、設定の置き場のすべてに入れる
 - `AGENTS.md` に `@path` の import を書くと、Codex と `agy` では参照の行がそのまま指示に混ざり、中身は入らない
 - エージェント用に手で書いた要約は写しになり、正本を直しても届かない
-- `agy` はシンボリックリンクのスキルのフォルダを無視する。Codex はフォルダの中の `SKILL.md` だけのリンクを無視する。同じリンクの張り方で両方には効かない
+- Codex はフォルダの中の `SKILL.md` だけのリンクを無視する。リンクはフォルダごとに張る。`agy` 1.5.9 はフォルダのリンクも無視した（1.5.18 では読む）
 - `agy` のサブコマンドに `--help` を付けると、説明を出さずに実行することがある（1.5.9 の `agy plugin import claude --help`）。`agy help <サブコマンド>` を使う
 - Codex の `config.toml` と `agy` の `settings.json` は、エージェント自身が書き足す端末ごとのファイル。全文の写しやリンクにすると、書き足しで正本が汚れるか、再配置で書き足しが消える
 - Codex のユーザーの層のフックは、信頼の手続きをするまで動かない。置いただけで効いたと思わない

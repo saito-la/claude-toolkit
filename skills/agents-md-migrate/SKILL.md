@@ -7,7 +7,7 @@ description: プロジェクトの指示ファイルを CLAUDE.md から AGENTS.
 
 プロジェクトの指示ファイルの名前を `CLAUDE.md` から `AGENTS.md` に替える。`AGENTS.md` は Claude Code（2.1.277 以降）・Codex・Antigravity（agy）が共通に読む名前で、1本書けばどの道具にも効く。
 
-Claude Code は、起動したフォルダとその上のどこかに `CLAUDE.md` が1つでもあると、既定では `AGENTS.md` を全部読まない。混ざった状態を残さないことが、このスキルの目的。インストーラ（`install.py`）は `settings.json` に両方を読む設定（`pluginConfigs` の `cc-plugin-agents-md@builtin`）を入れるが、それは移す途中の取りこぼしを防ぐためのもので、移し終えるのが本筋。
+Claude Code は、起動したフォルダとその上のどこかに `CLAUDE.md` が1つでもあると、既定では `AGENTS.md` を全部読まない。混ざった状態を残さないことが、このスキルの目的。インストーラ（`install.py`）は `settings.json` に両方を読む設定（`pluginConfigs` の `cc-plugin-agents-md@builtin`）を入れる。移す途中の取りこぼしを防ぐほか、Orca のプロファイルのように設定の置き場を別にした起動では、`CLAUDE.md` が無くてもこの設定が無いと `AGENTS.md` が読まれないので、移し終えた後も外さない（`~/.claude/MULTI-HARNESS.md` 2.1）。混ざった状態を残さないよう移し終えるのが本筋なのは変わらない。
 
 ## 手順
 
