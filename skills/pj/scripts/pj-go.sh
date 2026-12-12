@@ -31,8 +31,11 @@ OPEN="$SCRIPT_DIR/pj-open.sh"
 query=""
 cont=""
 prompt_file=""
+opts=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --agent|--request-id) opts+=("$1" "$2"); shift 2 ;;
+    --new) opts+=("$1"); shift ;;
     -c|--continue) cont="-c"; shift ;;
     --prompt-file) prompt_file="${2:-}"; shift 2 ;;
     -*) echo "pj-go.sh: 不明なオプション: $1" >&2; exit 1 ;;
@@ -49,14 +52,14 @@ fi
 python3 "$RECOMMEND" index >/dev/null 2>&1 || true
 
 # ルーティング判定
-route_out="$(python3 "$ROUTER" route "$query")"
+route_out="$(printf '%s' "$query" | python3 "$ROUTER" route-stdin)"
 first_line="$(printf '%s\n' "$route_out" | head -n1)"
 
 if [[ "$first_line" == DIRECT$'\t'* ]]; then
   relpath="${first_line#DIRECT$'\t'}"
   # DIRECT は確信済み → 確認なしで即起動（pj-open.sh が dir 実在を保証）
-  # 継続（-c）は前の会話に戻るだけなので、原文を依頼として渡さない
-  open_args=("$relpath")
+  # 継続時も指定されたCLIと追加の用件を保つ。
+  open_args=("$relpath" ${opts[@]+"${opts[@]}"})
   if [[ -n "$cont" ]]; then open_args+=("$cont" --request "$query"); else open_args+=(--request "$query"); fi
   [[ -n "$prompt_file" ]] && open_args+=(--prompt-file "$prompt_file")
   if bash "$OPEN" "${open_args[@]}" >&2; then

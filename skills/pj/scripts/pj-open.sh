@@ -1,25 +1,6 @@
 #!/usr/bin/env bash
-# pj-open.sh — 指定プロジェクトを新規 iTerm2 ウィンドウで開き claude を起動する起動プリミティブ。
-# Orca が動いていれば、iTerm2 ではなく Orca の作業場で開く（pj-orca.sh へ渡す。2026-11-04）。
-# 継続（-c）も Orca の作業場で開き、Orca で開けなければ別の窓へ戻らずに止まる（2026-12-07）。
-#
-# 今いる Claude セッションの中からでも、Bash 経由で「別プロジェクトの新規 claude セッション」を
-# 兄弟ウィンドウとして起動するために使う（現在のウィンドウはそのまま残る）。
-# /pj コマンド（~/.claude/commands/pj.md）・pj() の -w モードから呼ばれる共有プリミティブ。
-# 学習ログ（choices.jsonl）への記録は 2026-07-26 に廃止した（L0 撤去に伴う）。
-#
-# pj() と同じく worktree へ振り替えて開く（2026-08-29 に追加）。それまでこの経路だけが
-# 素の作業ツリーで起動しており、`/pj` と `pj -w` は分離されていなかった。同じリポジトリの
-# 別サブフォルダで claude が2つ動くとインデックスを共有し、片方の `git add` にもう片方の
-# ステージ済み変更が混ざる（2026-08-17・2026-08-26 に実際に起きた）。設計は
-# 同じスキルの SKILL.md「worktree」。
-#
-# Usage:
-#   pj-open.sh <relpath> [-c] [--query "<原文>"]
-#     <relpath>   ~/Projects/ からの相対パス（例: utokyo/CRPC）
-#     -c          新規ではなく直近セッションを継続する。既定は新規 claude。Orca が動いていれば
-#                 pj-orca.sh --continue（作業場で claude --resume）、動いていなければ窓で claude -c
-#                 （worktree へ振り替えない。後述）
+# pj-open.sh <relpath> [--agent claude|codex|agy] [--request-id ID] [--new|-c]
+# 通常は共通受付に渡す。PJ_LAUNCHER=itermは従来の単体Claude起動。
 #     --query     語彙一致では当たらなかった原文。渡すと pj-learn.py が
 #                 「この文でここを選んだ」として憶え、次の類似案件で当たるようになる。
 #                 DIRECT（既に当たっている）経路からは渡さない — pj-go.sh は渡さず、
@@ -49,9 +30,12 @@ learn_query=""
 dry_run=0
 prompt_file=""
 request=""
+opts=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --agent|--request-id) opts+=("$1" "$2"); shift 2 ;;
+    --new) opts+=("$1"); shift ;;
     -c|--continue) continue_session=1; shift ;;
     -q|--query) learn_query="${2:-}"; shift 2 ;;
     --dry-run) dry_run=1; shift ;;
@@ -79,47 +63,29 @@ fi
 # 打った原文に用件があれば、開いた先への最初の指示にする（用件を開いた先で打ち直さないため）。
 # 継続（-c）は前の会話に戻るだけなので渡さない
 request="${request:-$learn_query}"
-# 任意の共通受付。失敗しても別の起動経路で再試行しない。
+# 登録した個別設定の入口、または同梱の共通受付。失敗後の別経路への再送は禁止。
 dispatcher="$HOME/.claude/pj-dispatch.py"
-if [[ ( -f "$dispatcher" || -L "$dispatcher" ) && "${PJ_LAUNCHER:-}" != iterm && "$dry_run" == 0 ]] && (( ! PJ_WIN )); then
-  opts=(--to "$relpath")
-  [[ -n "$prompt_file" ]] && opts+=(--prompt-file "$prompt_file")
+if [[ ! -f "$dispatcher" && ! -L "$dispatcher" ]]; then
+  dispatcher="$(dirname "${BASH_SOURCE[0]}")/pj-dispatch.py"
+fi
+if [[ "${PJ_LAUNCHER:-}" != iterm && "$dry_run" == 0 ]]; then
+  opts+=(--to "$relpath")
+  [[ -n "$prompt_file" ]] && opts+=(--prompt-file "$(pj_win "$prompt_file")")
   (( continue_session )) && opts+=(--latest)
-  python3 "$dispatcher" go "${opts[@]}" -- "${request:-$relpath}" || exit $?
+  printf '%s' "${request:-$relpath}" | python3 "$dispatcher" go "${opts[@]}" --stdin || exit $?
   if [[ -n "$learn_query" ]]; then
     python3 "$(dirname "${BASH_SOURCE[0]}")/pj-learn.py" record "$learn_query" "$relpath" >/dev/null 2>&1 || true
   fi
   exit 0
 fi
+if (( ${#opts[@]} )); then
+  echo "pj-open.sh: このオプションは共通受付でのみ使えます" >&2
+  exit 2
+fi
 if [[ -n "$request" ]] && (( ! continue_session && ! dry_run )); then
   [[ -z "$prompt_file" || -f "$prompt_file" ]] || { echo "pj-open.sh: 依頼文のファイルが無い: $prompt_file" >&2; exit 1; }
   prompt_file="$(python3 "$(dirname "${BASH_SOURCE[0]}")/pj-router.py" request "$request" "$relpath" \
     ${prompt_file:+--body-file "$prompt_file"} --file)" || exit 1
-fi
-
-# Orca が動いていれば、iTerm2 の窓ではなく Orca の作業場で開く（pj-orca.sh の冒頭）。継続（-c）は
-# pj-orca.sh --continue が直近のセッションを探して作業場で再開する。Orca が動いているのに開けなかった
-# ときは、iTerm2・Windows Terminal へ戻らずに止める（理由は README「4. Orca で開く」）。
-if (( ! dry_run )); then
-  pj_orca="$(dirname "${BASH_SOURCE[0]}")/pj-orca.sh"
-  if bash "$pj_orca" --check; then
-    orca_rc=0
-    if (( continue_session )); then
-      bash "$pj_orca" --continue "$relpath" ${prompt_file:+--prompt-file "$prompt_file"} || orca_rc=$?
-    else
-      bash "$pj_orca" "$relpath" ${prompt_file:+--prompt-file "$prompt_file"} || orca_rc=$?
-    fi
-    if (( orca_rc == 0 )); then
-      if [[ -n "$learn_query" ]]; then
-        python3 "$(dirname "${BASH_SOURCE[0]}")/pj-learn.py" record "$learn_query" "$relpath" >/dev/null 2>&1 || true
-      fi
-      exit 0
-    fi
-    echo "pj-open.sh: Orca は動いているが $relpath を Orca で開けなかった（理由は上）。別の窓では開かずに止めた" >&2
-    # 終了コード 3 なら pj-orca.sh が依頼文の置き場を出している
-    [[ -n "$prompt_file" && -f "$prompt_file" ]] && (( orca_rc != 3 )) && echo "pj-open.sh: 依頼文は残した: $prompt_file" >&2
-    exit 3
-  fi
 fi
 
 # 起動コマンド（新規ウィンドウは login shell → .zshrc で PATH 読込済み → claude 解決可）

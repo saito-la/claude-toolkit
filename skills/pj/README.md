@@ -126,7 +126,7 @@ related: [紛らわしい近傍プロジェクトの relpath]
 ## 5. 依頼文の受け渡し
 
 - 起動句で指定した行き先は本文の語より先に解決する。`pj-router.py request`が用件だけに振り分け済みの印を付ける。名前だけなら何も渡さない。
-- Macで`~/.claude/pj-dispatch.py`を設置した環境では、`pj-open.sh`がその受付の`go`に原文と行き先を渡す。受付が失敗したら別経路で再試行しない。明示的な`PJ_LAUNCHER=iterm`は従来の起動経路を使う。
+- `pj-go.sh`と`pj-open.sh`の受付は[共通受付](#共通受付)を参照。
 - `--prompt-file` の文は、シェルや AppleScript の文字列に埋め込まず、起動するシェルが読む。日本語と引用符の崩れを避けるため
 
 ## 6. 学習
@@ -173,3 +173,12 @@ related: [紛らわしい近傍プロジェクトの relpath]
 - 稼働中のセッション：Git Bash の `ps` は MSYS のプロセスしか見えず、`lsof` も無い。Claude Code が稼働中のセッションを作業フォルダごと書く `<設定フォルダ>/sessions/<pid>.json` を読み（設定フォルダは `~/.claude`、`CLAUDE_CONFIG_DIR`、Orca が起動する claude の `%APPDATA%/orca/claude-profiles/*/home` の3か所を見る。列挙は `pj-platform.sh` の `pj_claude_cfgs`）、`tasklist` でまだ動いている pid に絞る
 - パスの形：git は `C:/…`、`$HOME` は `/c/…` を返すので、比べる前に `cygpath` で揃える。Python の標準出力は既定で cp932・CRLF になり、bash が日本語と行末を読み違えるので、UTF-8・LF に揃える
 - 片付け：動いているプロセスの作業フォルダは消せない。`wt-finish.sh` は統合と push までを行い、pj の worktree とブランチの片付けは `wt-cleanup-later.sh` を切り離して起動して任せる。それは最初に worktree の外（`$HOME`）へ移り（起動元の作業フォルダを受け継ぐので、移らないと自分で掴んだフォルダを消せない）、claude が終わるのを待ち（最長24時間）、未コミットも、origin に無いコミットも、git 管理外の原本も無いことを確かめ直してから消す。Orca の作業場は消さない（4章）。記録は `~/.cache/pj/wt-cleanup.log`
+
+## 共通受付
+
+MacとWindowsのGit Bashで、`pj-open.sh`は同梱の[pj-dispatch.py](scripts/pj-dispatch.py)に渡す。個別環境で`~/.claude/pj-dispatch.py`を置いた場合はその入口から同じ実装を呼ぶ。Orcaに届かないときは停止する。`PJ_LAUNCHER=iterm`を明示した単体Claude起動は共通受付の対象外。
+
+- `pj-go.sh "<原文>" [--agent claude|codex|agy] [--new] [--request-id ID] [--prompt-file ファイル]`。CLIは引数、原文、Claudeの順に決める。候補から選んだときは同じオプションと原文を`pj-open.sh <行き先> --query "<原文>"`に渡す。明示先の矛盾や受付済みの印のある原文では開かない。
+- 同じCLIと登録先の対話履歴を照合し、稼働中ならOrcaの端末に渡し、終了済みならCLIの会話IDで再開する。別件と明示的新規は分ける。`-c`は最新の会話を明示的に指定する場合だけ使う。宛先の競合、未対応、送信失敗時は別窓で再試行しない。
+- 同じ端末の`~/.local/state/pj/`で排他し、送信前に受付を記録する。IDは30日間、原文などのハッシュは5分間照合する。同じ依頼の再試行と訂正でIDを変えない。別の新規依頼には別のIDと`--new`を使う。受付記録は本文を持たない。端末間の排他と言い換えた依頼の同一性は保証しない。
+- `python3 tests/test_pj_routing.py -v`で一時ホームと模擬CLIによる隔離試験を実行する。WindowsではPythonのUTF-8モードを有効にする。

@@ -385,6 +385,8 @@ def cmd_request(argv):
 
 
 def main(argv):
+    if argv[1:] == ["route-stdin"]:
+        return cmd_route(sys.stdin.buffer.read().decode("utf-8"))
     if len(argv) >= 2 and argv[1] == "request":
         return cmd_request(argv[2:])
     if len(argv) < 2 or argv[1] != "route":

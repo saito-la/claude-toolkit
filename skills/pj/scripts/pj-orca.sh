@@ -98,6 +98,7 @@ done
 [[ -z "$resume" || -n "$dir" ]] || { echo "pj-orca.sh: --resume には --dir が要る" >&2; exit 2; }
 [[ -n "$relpath" || -n "$resume" || -n "$focus" || -n "$cont" ]] || { echo "pj-orca.sh: <relpath>・--resume・--continue・--focus のどれかが要る" >&2; exit 2; }
 [[ -z "$dir" ]] || dir="$(pj_posix "$dir")"
+[[ -z "$prompt_file" ]] || prompt_file="$(pj_posix "$prompt_file")"
 [[ -z "$focus" ]] || focus="$(pj_posix "$focus")"
 available || { echo "pj-orca.sh: Orca に届かない（orca status）" >&2; exit 1; }
 
@@ -146,7 +147,7 @@ launch_line() {  # <dir> <program> [args...]
     return 0
   fi
   psq() { local s="${1//\'/\'\'}"; printf "'%s'" "$s"; }
-  local ps1; ps1="$(mktemp "${TMPDIR:-/tmp}/pj-orca-XXXXXX").ps1"
+  local ps1; ps1="$(mktemp "${TMPDIR:-/tmp}/pj-orca-XXXXXX.ps1")"
   {
     printf '\xEF\xBB\xBF'
     printf 'Remove-Item -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue\n'

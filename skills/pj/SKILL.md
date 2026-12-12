@@ -1,14 +1,12 @@
 ---
 name: pj
-description: 「別のプロジェクトで作業したい」「〇〇のプロジェクトを開いて」「この続きは△△でやりたい」と言われたときに、会話の文脈から ~/Projects の中の最適な既存プロジェクトを判断し、Orca が動いていれば Orca の作業場、無ければ新規 iTerm2 ウィンドウ（Windows では Windows Terminal）をそのディレクトリで開いて claude を起動する。今のウィンドウはそのまま残る。/pj でも呼べる。
+description: 別のプロジェクトを開く・続ける明示的な依頼を受けたとき、行き先と用件を決めてpjの共通受付に渡す。/pjでも呼べる。
 argument-hint: <プロジェクト名や作業内容>（省略時は会話の文脈から判断）
 ---
 
 # pj
 
-今いる Claude セッションの中から「別のプロジェクトで作業を始めたい」と伝えられたときに、①現在のセッションの文脈で最適な既存プロジェクトを判断し、②新規 iTerm2 ウィンドウ（Windows では Windows Terminal）をそのディレクトリで開いて `claude` を新規起動するスキル。今のウィンドウはそのまま残る。Orca が動いている端末では、新しい窓の代わりに Orca の作業場を作って起動する（`pj-open.sh` が `pj-orca.sh` へ渡す。Orca の入れ方は claude-toolkit の `tools/orca/README.md`）。
-
-使う人は常にどこかの Claude セッションの中におり、シェルからプロジェクトを開き直す手間を省くための入口を Claude 側に用意するのが本スキル。
+別案件への移動を依頼されたときに使う。起動済みの引き継ぎを受けた側では呼ばない。指定したCLIと受付IDを保ち、[共通受付](README.md#共通受付)を通す。
 
 仕組み（判定の層・AGENTS.md の書き方・Orca で開く・学習）と、そう作った理由は同じフォルダの `README.md`。
 
@@ -16,7 +14,7 @@ argument-hint: <プロジェクト名や作業内容>（省略時は会話の文
 
 ## 前提
 
-- Mac と Windows（Git Bash）で使う。開く先は Orca（動いていれば）か、Mac は iTerm2、Windows は Windows Terminal。Windows での違いは `README.md`「9. Windows」
+- Mac と Windows（Git Bash）で使う。標準の受付はOrcaを使う。Windows での違いは `README.md`「9. Windows」
 - 行き先の候補は `~/Projects` の下で `AGENTS.md` を持つフォルダ（深さ5まで）。`AGENTS.md` の「目的」「切り分け／使い分け」の節と、先頭の frontmatter（`aliases` など）が索引になる。`.pjignore` を置いたフォルダは候補から外れる
 - 索引は `~/.cache/pj/`、選んだ文の学習は `~/.local/state/pj/`（環境変数 `PJ_STATE_DIR` で変えられる）に置く。学習にはクエリ文がそのまま残るので、git には入れない
 
@@ -109,7 +107,7 @@ action-items.md の最優先事項を実施して
 
 - `<relpath>` は必ず `pj-go.sh` の出力（CANDIDATES/CATALOG）に実在する `path` を一字一句そのまま使う。創作・改変しない。
 - 索引に無いプロジェクトは開けない（`AGENTS.md` が索引の要件）。`CATALOG` に見当たらないのに存在するはずだとユーザーが言う場合、そのフォルダに `AGENTS.md` が無い可能性を伝える。
-- `pj-open.sh` は Orca が動いていれば Orca の作業場で、動いていなければ Mac は iTerm2（`osascript` で新規ウィンドウを作る）、Windows は Windows Terminal で開く。どちらも無い端末では開かない。Orca が動いているのに開けなかったときは別の窓で開かずに理由を出して止まるので、出た理由をそのまま伝える（直近セッションの継続 `-c` も同じ。仕組みは `README.md`「4. Orca で開く」）。
+- 起動と再開の扱いは[共通受付](README.md#共通受付)を参照。
 - 機密プロジェクト（frontmatter `confidential: true`）を候補提示する際も、`purpose`/`boundary` の要約以上の内容はチャットに展開しない。
 
 ## worktree

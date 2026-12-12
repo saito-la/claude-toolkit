@@ -1,0 +1,28 @@
+name: pj
+on:
+  push:
+    paths:
+      - 'skills/pj/**'
+      - 'tests/test_pj_routing.py'
+      - '.github/workflows/pj.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  routing:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tests/test_pj_routing.py -v

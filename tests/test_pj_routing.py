@@ -1,0 +1,261 @@
+"""実際のpjと一時HOME・偽Orcaで、外部への起動・送信なしに検証する。"""
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = Path(__file__).resolve().parent
+PJ = HERE.parent / 'skills/pj/scripts'
+WIN = os.name == 'nt'
+BASH = str(Path(shutil.which('git')).parent.parent / 'bin/bash.exe') if WIN else 'bash'
+AGENTS = ('claude', 'codex', 'agy')
+TASK = '図書室との打合せと書架整理を進めて'
+QUERY = 'Booksのセッションを{}で起動して。' + TASK
+
+FAKE = '''#!/usr/bin/env python3
+from pathlib import Path
+import json, sys, os
+base = Path.home()
+agent = os.environ['PROVIDER']
+name = 'antigravity' if agent == 'agy' else agent
+cwd = str(base / 'Projects/demo')
+args = sys.argv[1:]
+op = ' '.join(args[:2])
+active = os.environ.get('LIVE')
+if '--help' in args:
+    print('unsupported' if os.environ.get('UNSUPPORTED') else '--resume SESSION_ID --conversation --prompt-interactive')
+    sys.exit()
+if Path(sys.argv[0]).stem != 'orca':
+    print(json.dumps([dict(sessionId='aaaa')] if active else []))
+    sys.exit()
+a = dict(agentType=name, address='term_test', state='working', hasLivePty=True)
+t = dict(handle='term_test', agentIdentity=name, connected=True, writable=True, worktreePath=cwd)
+if active == 'unknown':
+    t['agentIdentity'] = None
+if active == 'desk':
+    cwd = t['worktreePath'] = str(base / 'Projects/desk')
+r = {'status --json':dict(reachable=True), 'repo list':dict(repos=[dict(path=cwd)]),
+     'worktree list':dict(worktrees=[]),
+     'worktree ps':dict(worktrees=[dict(path=cwd,agents=[a])] if active else []),
+     'terminal list':dict(terminals=[t] if active else []),
+     'worktree create':dict(worktree=dict(path=cwd))}.get(op, {})
+if op in ('worktree create','terminal create','orchestration send','terminal send'):
+    with (base / 'calls').open('a') as f:
+        print(json.dumps([op,args,sys.stdin.read() if op=='orchestration send' else '']),file=f)
+    if os.environ.get('FAIL'):
+        sys.exit(1)
+print(json.dumps(dict(result=r)))
+'''
+
+class Routing(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=Path.home())
+        self.addCleanup(tmp.cleanup)
+        self.base = b = Path(tmp.name).resolve()
+        self.pj = b / '.claude/skills/pj/scripts'
+        self.pj.mkdir(parents=True)
+        for f in PJ.glob('pj-*'):
+            if f.is_file():
+                shutil.copy(f, self.pj)
+        self.go = self.pj / 'pj-dispatch.py'
+        (b / 'bin').mkdir()
+        for tool in ['orca', *AGENTS, 'open', 'ssh']:
+            f = b / 'bin' / tool
+            if WIN:
+                f.with_suffix('.py').write_text(FAKE,encoding='utf-8')
+                f.with_suffix('.cmd').write_text(f'@"{sys.executable}" "{f}.py" %*',encoding='utf-8')
+                f.write_text(f'#!/bin/sh{chr(10)}exec python "{f.as_posix()}.py" "$@"')
+            else:
+                f.write_text(FAKE)
+            f.chmod(0o700)
+        check = b / 'bin/pgrep'
+        check.write_text('#!/bin/sh' + chr(10) + 'exit 1')
+        check.chmod(0o700)
+        self.env = dict(PATH=f'{b}/bin:{Path(sys.executable).parent}:/usr/bin:/bin', HOME=str(b),
+                        TMPDIR=str(b), PROVIDER='claude', SSH_CONNECTION='test', PYTHONUTF8='1')
+        if WIN:
+            (b / 'bin/python3').write_text('#!/bin/sh'+chr(10)+'exec python "$@"')
+            self.env.update({k:v for k,v in os.environ.items() if k.upper() in
+                             ('SYSTEMROOT','COMSPEC','PATHEXT','WINDIR','SYSTEMDRIVE','OS')})
+            self.env.update(USERPROFILE=str(b),TEMP=str(b), TMP=str(b), APPDATA=str(b/'AppData'),
+                            PATH=str(b/'bin')+';'+os.environ['PATH'])
+        for rel in ['demo/Books', 'demo/general', 'desk']:
+            d = b / 'Projects' / rel
+            d.mkdir(parents=True)
+            (d / 'AGENTS.md').write_text(chr(10).join(['---','aliases: [図書室]' if 'general' in rel else 'aliases: []','---','# Test']))
+        self.root = b / 'Projects/demo'
+        subprocess.run(['git','init','-q',self.root],env=self.env,check=True)
+        self.cwd = str(self.root / 'Books')
+        for rel, sql in [
+            ('.codex/state_5.sqlite','threads(id,updated_at,cwd,title,first_user_message,source,archived)'),
+            ('.gemini/antigravity-cli/conversation_summaries.db','conversation_summaries(conversation_id,last_modified_time,workspace_uris,title,preview,nesting_depth,parent_conversation_id)')]:
+            db = b / rel
+            db.parent.mkdir(parents=True)
+            with closing(sqlite3.connect(db)) as c, c:
+                c.execute('create table ' + sql)
+
+    def seed(self):
+        b = self.base
+        d = b / '.claude/projects/demo'
+        d.mkdir(parents=True)
+        data = dict(type='user', message=dict(content=TASK), timestamp='2026-12-12T00:00:00Z',cwd=self.cwd)
+        (d / 'aaaa.jsonl').write_text(json.dumps(data,separators=(',',':')))
+        with closing(sqlite3.connect(b / '.codex/state_5.sqlite')) as c, c:
+            c.execute("insert into threads values('bbbb',?,?,'',?,'cli',0)",(time.time(),self.cwd,TASK))
+        with closing(sqlite3.connect(b / '.gemini/antigravity-cli/conversation_summaries.db')) as c, c:
+            c.execute("insert into conversation_summaries values('cccc',datetime('now'),?,'',?,0,'')",
+                      (json.dumps([Path(self.cwd).as_uri()]),TASK))
+
+    def invoke(self, agent, *opts, query=None, success=True, **env):
+        result = subprocess.run([sys.executable,self.go,'go',*opts,query or QUERY.format(agent)],
+                                env=dict(self.env,PROVIDER=agent,**env),capture_output=True,encoding='utf-8')
+        self.assertEqual(result.returncode == 0, success, result.stdout+result.stderr)
+        return result.stdout
+
+    def calls(self, op):
+        log = self.base / 'calls'
+        return [x for x in map(json.loads,log.read_text().splitlines()) if x[0] == op] if log.exists() else []
+
+    def test_new_and_pj_retry(self):
+        for n, a in enumerate(AGENTS,1):
+            out = self.invoke(a)
+            self.assertIn('新規 demo/Books '+a,out)
+            self.assertEqual(len(self.calls('worktree create')),n)
+            cmd = self.calls('terminal create')[-1][1]
+            if WIN:
+                self.assertIn(a+' $p',self.script_text(cmd))
+            else:
+                self.assertIn('/Books && '+a,self.script_text(cmd))
+            prompt = next(self.base.glob('pj-orca-prompt-*'))
+            self.assertIn(TASK,prompt.read_text())
+            self.assertNotIn('起動して',prompt.read_text())
+            p = subprocess.run([BASH, self.pj/'pj-go.sh',QUERY.format(a)],env=dict(self.env,PROVIDER=a),capture_output=True,encoding='utf-8')
+            self.assertEqual(p.returncode,0,p.stderr)
+            self.assertEqual(len(self.calls('worktree create')),n)
+
+    def script_text(self, args):
+        line = args[args.index('--command')+1]
+        if WIN:
+            return Path(line.split("'")[1]).read_text(encoding='utf-8-sig').replace("'", "")
+        return line
+
+    def test_resume(self):
+        self.cwd = str(self.base / 'orca/workspaces/demo/closed/Books')
+        self.seed()
+        for a,cmd in zip(AGENTS,['claude --resume aaaa','codex resume bbbb','agy --conversation cccc -i']):
+            self.assertIn('再開',self.invoke(a))
+            self.assertIn(cmd,self.script_text(self.calls('terminal create')[-1][1]))
+
+    def test_live(self):
+        self.seed()
+        for n,a in enumerate(AGENTS,1):
+            self.assertIn('再利用',self.invoke(a,LIVE='yes'))
+            calls = self.calls('orchestration send')
+            self.assertEqual(len(calls),n)
+            self.assertIn(TASK,calls[-1][2])
+            self.assertNotIn('起動して',calls[-1][2])
+        self.assertFalse(self.calls('worktree create'))
+
+    def test_other_and_new(self):
+        self.seed()
+        for a in AGENTS:
+            self.assertIn('新規',self.invoke(a,'--new'))
+            self.assertIn('新規',self.invoke(a,query=QUERY.format(a).replace(TASK,'備品の棚卸表を作成')))
+
+    def test_concurrent(self):
+        for n,a in enumerate(AGENTS,1):
+            ps = [subprocess.Popen([sys.executable,self.go,'go','--request-id',a,QUERY.format(a)],
+                    env=dict(self.env,PROVIDER=a),stdout=subprocess.PIPE,stderr=subprocess.PIPE) for _ in range(3)]
+            for p in ps:
+                out,err = p.communicate()
+                self.assertEqual(p.returncode,0,err)
+            self.assertEqual(len(self.calls('worktree create')),n)
+
+    def test_correction_races_receiver(self):
+        for n,a in enumerate(AGENTS,1):
+            q = QUERY.format(a)
+            self.invoke(a,'--to','demo/general',success=False)
+            cmds = [[sys.executable,self.go,'go','--request-id',a,'--agent',a,'--to','demo/Books',q],
+                    [BASH,self.pj/'pj-go.sh',q]]
+            procs = [subprocess.Popen(cmd,env=dict(self.env,PROVIDER=a),stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE) for cmd in cmds]
+            for proc in procs:
+                _,err = proc.communicate()
+                self.assertEqual(proc.returncode,0,err)
+            self.invoke(a,query='（振り分け済み：demo/general）'+q,success=False)
+            self.invoke(a,query=q+'（振り分け：「原文」）',success=False)
+            self.assertEqual(len(self.calls('worktree create')),n)
+            self.assertEqual(len(self.calls('terminal create')),n)
+
+    def test_receiver_without_agent_flag(self):
+        q = 'Booksのセッションを起動して。' + TASK
+        self.invoke('codex','--agent','codex','--request-id','one',query=q)
+        self.assertIn('受付済み demo/Books codex',self.invoke('claude',query=q))
+        self.assertEqual(len(self.calls('worktree create')),1)
+
+    def test_short_and_new(self):
+        for a in AGENTS:
+            self.assertIn('新規', self.invoke(a,query=f'Booksのセッションを{a}で新しく起動して。確認'))
+        prompts = list(self.base.glob('pj-orca-prompt-*'))
+        self.assertEqual(len(prompts),3)
+        for p in prompts:
+            self.assertEqual(p.read_text().splitlines()[1:],['確認'])
+
+    def test_sibling_history(self):
+        self.seed()
+        with closing(sqlite3.connect(self.base / '.codex/state_5.sqlite')) as c, c:
+            c.execute("insert into threads values('dddd',?,?,'',?,'cli',0)",
+                      (time.time(),str(self.root/'general'),TASK))
+        self.invoke('codex',LIVE='yes',success=False)
+        self.assertFalse(self.calls('orchestration send'))
+        self.assertFalse(self.calls('worktree create'))
+
+    def test_failure(self):
+        self.seed()
+        for a in AGENTS:
+            self.invoke(a,success=False,LIVE='unknown')
+            self.invoke(a,success=False,LIVE='yes',FAIL='yes')
+            self.assertIn('結果未確認',self.invoke(a,success=False))
+        self.assertFalse(self.calls('worktree create'))
+        self.assertEqual(len(self.calls('orchestration send')),3)
+
+    def test_unsupported(self):
+        self.seed()
+        for a in AGENTS:
+            self.invoke(a,UNSUPPORTED='yes',success=False)
+        self.assertFalse(self.calls('worktree create'))
+
+    def test_different_provider(self):
+        self.seed()
+        with closing(sqlite3.connect(self.base / '.codex/state_5.sqlite')) as c, c:
+            c.execute("update threads set source='exec'")
+        self.assertIn('新規',self.invoke('codex'))
+        self.assertNotIn('resume',' '.join(self.calls('terminal create')[-1][1]))
+
+    def test_pj_first(self):
+        for n,a in enumerate(AGENTS,1):
+            result = subprocess.run([BASH,self.pj/'pj-go.sh','--agent',a,'--request-id',str(n),
+                                     QUERY.format(a)], env=dict(self.env,PROVIDER=a),
+                                     capture_output=True,encoding='utf-8')
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(len(self.calls('terminal create')),n)
+            self.assertIn(a,self.script_text(self.calls('terminal create')[-1][1]))
+
+    def test_stop(self):
+        for a in AGENTS:
+            self.invoke(a,'--to','demo/general',success=False)
+            self.invoke(a,'--agent',a,'--to','desk',query='update',LIVE='desk',success=False)
+            self.invoke(a,'--dry-run')
+        self.assertFalse(self.calls('worktree create'))
+        with closing(sqlite3.connect(self.base / '.local/state/pj/dispatch.sqlite')) as db:
+            self.assertEqual(db.execute('select count(*) from receipts').fetchone()[0],0)
+
+if __name__ == '__main__':
+    unittest.main()
