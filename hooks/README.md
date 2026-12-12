@@ -1,7 +1,7 @@
 # hooks
 
 作成日：2026-09-28
-改訂日：2026-12-12
+改訂日：2026-12-13
 
 Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。Google Chat への完了通知、Markdown 見出しの規約検査、相手に届く送信の検査、削除の検査、応答の言語の検査、AI 用 Chrome の残りタブの検査、pj の終了の印と、同じスクリプトを Codex CLI と Antigravity CLI（`agy`）でも動かす入口（`agent-hook.py`）を収める。
 
@@ -9,7 +9,7 @@ Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。
 
 ### 配置
 
-`install.py` が、このフォルダの `*.sh`・`*.py` を `~/.claude/hooks/` へ置く。README と `webhook.env.example` は置かない。POSIX では symlink、Windows ではコピーになるのは他の配布物と同じで、上流で消えたものは次の実行で撤去される。
+`install.py` が、このフォルダの `*.sh`・`*.py`・`*.json` を `~/.claude/hooks/` へ置く。README と `webhook.env.example` は置かない。POSIX では symlink、Windows ではコピーになるのは他の配布物と同じで、上流で消えたものは次の実行で撤去される。
 
 ### 登録
 
@@ -286,6 +286,8 @@ MCP の送信を検査するには、同じコマンドを `"matcher": "mcp__.*_
 
 ### 登録
 
+管理者設定を使わない端末では[配布後の共通設定](../guides/MULTI-HARNESS.md#71-配布後の共通設定)を使う。以下は管理者が設定する場合。
+
 Codex：システムの層の `/etc/codex/hooks.json` に `codex-system-hooks.json` を置く。SessionStart・UserPromptSubmit・PreToolUse・PostToolUse・Stop・SessionEnd の6つから `agent-hook.py` を呼ぶ。SessionStart には `additionalContextLimit: 16000` を付け、人物情報のプロトコルが省かれずに入るようにしてある（AGENT-GAPS.md の C6）。SessionEnd は Codex の決まりで時間切れが最大3秒なので、時間のかかるスクリプトは切り離して起動する（AGENT-GAPS.md の G3）。`~/.codex/hooks.json` には置かない。ユーザーの層のフックは、Codex の `/hooks` で人が1件ずつ信頼するまで動かず（`config.toml` の `hooks.state` に記録する内容のハッシュが要る）、`codex exec` では黙って飛ばされる。システムの層（`/etc/codex/`）のフックは管理されたものとして扱われ、信頼の手続き無しに動き、無効にもできない。Orca などが `~/.codex/hooks.json` に書き込むものと混ざらない利点もある。
 
 ```bash
@@ -303,7 +305,7 @@ osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"
 
 ### 確かめ方
 
-置いたあと、`python3 ~/.claude/hooks/agent-hook-selftest.py` で入口の自己点検を回す（Codex と `agy` の形の入力を17の組で流し、期待どおりの出力が返るかを見る。相手に届く操作や削除は起きない）。続けて、各エージェントに守る場所のファイルの `rm` を頼み、止まることを見る。`AGENT_HOOK_DEBUG` を付けて起動すると、どのスクリプトが呼ばれ、何を返したかが残る。
+置いたあと、`python3 ~/.claude/hooks/agent-hook-selftest.py` で入口の自己点検を回す（Codex と `agy` の形の入力を流し、期待どおりの出力が返るかを見る。相手に届く操作や削除は起きない）。続けて、各エージェントに守る場所のファイルの `rm` を頼み、止まることを見る。`AGENT_HOOK_DEBUG` を付けて起動すると、どのスクリプトが呼ばれ、何を返したかが残る。
 
 2026-12-12、musashi2 の Codex 0.177.1 と `agy` 1.5.29 で確かめたこと：
 

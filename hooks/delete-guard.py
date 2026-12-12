@@ -39,9 +39,10 @@ def protected(path, cwd):
         return protected(".", cwd)
     p = os.path.expanduser(path)
     p = os.path.normpath(p if os.path.isabs(p) else os.path.join(cwd, p))
-    if GENERATED.search(p):
+    if GENERATED.search(p.replace(os.sep, "/")):
         return False
-    return any(p == r or p.startswith(r + os.sep) for r in ROOTS)
+    p = os.path.normcase(p)
+    return any(p == os.path.normcase(r) or p.startswith(os.path.normcase(r) + os.sep) for r in ROOTS)
 
 
 def strip_heredocs(text):
@@ -86,6 +87,8 @@ def args_of(tokens):
 
 def check(text, cwd, where=""):
     hits, env = [], {}
+    if os.name == "nt":
+        text = text.replace(chr(92), "/")
     for tok in commands(text):
         # 同じコマンドの中の代入（B=~/Backups/x）だけを覚えて展開する。展開できない変数は、行き先の分からない場所とみなす
         if tok and all(re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t) for t in tok):
@@ -97,6 +100,15 @@ def check(text, cwd, where=""):
         if not tok:
             continue
         name, rest = os.path.basename(tok[0]), tok[1:]
+        if os.name == "nt":
+            name = name.lower().removesuffix(".exe")
+            if name in ("remove-item", "ri", "del", "erase", "rd", "rmdir"):
+                name = "rm"
+            if name in ("pwsh", "powershell"):
+                for i, arg in enumerate(rest):
+                    if arg.lower() in ("-command", "-c") and i + 1 < len(rest):
+                        hits += check(" ".join(rest[i + 1:]), cwd, where)
+                        break
         if name == "cd" and rest and rest[0] != "-":
             d = os.path.expanduser(rest[0])
             cwd = os.path.normpath(d if os.path.isabs(d) else os.path.join(cwd, d))

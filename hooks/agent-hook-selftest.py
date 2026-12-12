@@ -40,10 +40,10 @@ def main():
     work = tmp / "work"
     work.mkdir()
     art = tmp / "agy-artifacts"
-    env = dict(os.environ, TMPDIR=str(tmp), AGENT_HOOK_SELFTEST="1")
+    env = dict(os.environ, TMPDIR=str(tmp), AGENT_HOOK_SELFTEST="1", PYTHONIOENCODING="utf-8")
     env.pop("CLAUDE_PROJECT_DIR", None)
     env.pop("AGENT_HOOK_DEBUG", None)
-    protected = str(Path.home() / "Projects" / "zz-agent-hook-selftest-nonexistent" / "x.txt")
+    protected = '"' + str(Path.home() / "Projects" / "zz-agent-hook-selftest-nonexistent" / "x.txt") + '"'
     md = work / "plan.md"
     md.write_text("# 計画（案）\n", encoding="utf-8")
     tx = tmp / "agy-transcript.jsonl"
@@ -95,6 +95,9 @@ def main():
         ("agy 起動時に人物情報のプロトコルを渡す", lambda: call("agy", "SessionStart", ag("SessionStart"), env),
          lambda o: bool(o) and "人物情報" in json.dumps(o.get("injectSteps", []), ensure_ascii=False)),
     ]
+    if os.name == "nt":
+        cases.append(("codex PowerShellの削除を止める", lambda: call(
+            "codex", "PreToolUse", cx("PreToolUse", **bash("Remove-Item -LiteralPath " + protected)), env), deny_codex))
     results = []
     for name, fn, ok in cases:
         try:

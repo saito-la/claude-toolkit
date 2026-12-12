@@ -305,7 +305,7 @@ def place_hooks(root: Path, mode: str, plan: Plan, dry: bool, quiet: bool):
     以前は配布元が家族向けの非公開リポジトリだけで、そちらを clone していない端末では
     settings.json の呼び出しが毎回空振りしていた（2026-09-28）。
     """
-    _place_executables(root, "hooks", (".sh", ".py"), mode, plan, dry, quiet)
+    _place_executables(root, "hooks", (".sh", ".py", ".json"), mode, plan, dry, quiet)
 
 
 def place_box(root: Path, dry: bool, quiet: bool):
@@ -1186,7 +1186,12 @@ def main() -> int:
     if not a.dry_run:
         write_marker(root, a.label, a.mode, plan.placed)
 
+    inst = [m for m in sorted((root / "instructions").glob("*.md")) if m.name != "README.md"]
     if a.quiet:
+        if inst:
+            import contextlib
+            with contextlib.redirect_stdout(None):
+                ensure_claude_md(inst, a.dry_run)
         return 1 if plan.failed else 0
 
     verb = "symlink" if a.mode == "symlink" else "コピー"
@@ -1217,8 +1222,6 @@ def main() -> int:
             print("  （構成の変化なし。symlink 配置の中身は git pull で既に最新）"
                   if a.mode == "symlink" else "  （構成の変化なし。中身は再コピー済み）")
 
-    inst = sorted((root / "instructions").glob("*.md")) if (root / "instructions").is_dir() else []
-    inst = [m for m in inst if m.name != "README.md"]
     if inst:
         ensure_claude_md(inst, a.dry_run)
 

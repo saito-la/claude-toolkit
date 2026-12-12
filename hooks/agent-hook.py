@@ -34,6 +34,7 @@ import json
 import os
 import re
 import subprocess
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -84,6 +85,8 @@ def matches(matcher, value):
 def scripts_for(agent, event, value):
     out = []
     for p in sorted(HOOKS_DIR.glob("*")):
+        if os.environ.get("AGENT_HOOK_SELFTEST") == "1" and p.name.startswith("notify-chat"):
+            continue
         if p.name in SELF_NAMES or p.suffix not in (".py", ".sh") or not p.is_file():
             continue
         pairs, agents = declared(p)
@@ -150,6 +153,11 @@ def normalize(agent, event, data):
     if agent == "codex":
         base = dict(data)
         base["transcript_path"] = ""
+        if event == "SessionStart":
+            base["source"] = data.get("source") or "startup"
+        if data.get("tool_name") in ("PowerShell", "powershell", "shell_command", "exec_command"):
+            ti = data.get("tool_input") or {}
+            base.update(tool_name="Bash", tool_input={"command": ti.get("command") or ti.get("cmd") or ""})
         if event in ("PreToolUse", "PostToolUse") and data.get("tool_name") == "apply_patch":
             ti = data.get("tool_input") or {}
             items = []
@@ -238,8 +246,13 @@ def tx_record(agent, cevent, payloads):
 # ---- スクリプトの実行と出力のまとめ -------------------------------------------------
 
 def run(script, payload, cwd):
-    cmd = [sys.executable, str(script)] if script.suffix == ".py" else ["/bin/bash", str(script)]
-    env = dict(os.environ)
+    bash = "/bin/bash"
+    if os.name == "nt":
+        git = shutil.which("git")
+        bundled = Path(git).parent.parent / "bin/bash.exe" if git else None
+        bash = str(bundled) if bundled and bundled.exists() else "bash.exe"
+    cmd = [sys.executable, str(script)] if script.suffix == ".py" else [bash, script.as_posix()]
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
     # pj の印のフックなどは CLAUDE_PROJECT_DIR をセッションの始まりのフォルダとして読む。Claude Code の
     # 中から起動したエージェントが親の値を受け継いで別のフォルダを見ないよう、このエージェントの cwd に揃える
     env["CLAUDE_PROJECT_DIR"] = cwd
@@ -437,7 +450,7 @@ def main():
     out = emit_codex(event, agg) if agent == "codex" else emit_agy(event, cevent, agg, data)
     debug("out-" + agent + "-" + event, {"payloads": payloads, "results": results, "out": out, "probe": probe(data)})
     if out is not None:
-        sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+        sys.stdout.buffer.write((json.dumps(out, ensure_ascii=False) + "\n").encode())
 
 
 if __name__ == "__main__":

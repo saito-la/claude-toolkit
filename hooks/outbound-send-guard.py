@@ -32,12 +32,14 @@ MAX_BYTES = 1_000_000
 
 
 def script_files(command, cwd):
+    if os.name == "nt":
+        command = command.replace(chr(92), "/")
     try:
         tokens = shlex.split(command, posix=True)
     except ValueError:
         tokens = command.split()
     for t in tokens:
-        if not t.endswith(SCRIPT_EXT):
+        if not t.lower().endswith(SCRIPT_EXT + (".ps1",)):
             continue
         p = os.path.expanduser(t)
         if not os.path.isabs(p):
