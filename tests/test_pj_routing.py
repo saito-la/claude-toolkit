@@ -129,10 +129,11 @@ class Routing(unittest.TestCase):
             self.assertIn('新規 demo/Books '+a,out)
             self.assertEqual(len(self.calls('worktree create')),n)
             cmd = self.calls('terminal create')[-1][1]
+            program = 'agy -i' if a == 'agy' else a
             if WIN:
-                self.assertIn(a+' $p',self.script_text(cmd))
+                self.assertIn(program+' $p',self.script_text(cmd))
             else:
-                self.assertIn('/Books && '+a,self.script_text(cmd))
+                self.assertIn('/Books && '+program,self.script_text(cmd))
             prompt = next(self.base.glob('pj-orca-prompt-*'))
             self.assertIn(TASK,prompt.read_text())
             self.assertNotIn('起動して',prompt.read_text())
@@ -152,6 +153,15 @@ class Routing(unittest.TestCase):
         for a,cmd in zip(AGENTS,['claude --resume aaaa','codex resume bbbb','agy --conversation cccc -i']):
             self.assertIn('再開',self.invoke(a))
             self.assertIn(cmd,self.script_text(self.calls('terminal create')[-1][1]))
+
+    def test_legacy_continue(self):
+        self.cwd = str(self.base / 'orca/workspaces/demo/closed/Books')
+        self.seed()
+        for a, expected in zip(AGENTS, ['claude --resume aaaa', 'codex resume bbbb', 'agy --conversation cccc']):
+            result = subprocess.run([BASH, self.pj/'pj-orca.sh', '--agent', a, '--continue', 'demo/Books'],
+                                    env=dict(self.env, PROVIDER=a), capture_output=True, encoding='utf-8')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(expected, self.script_text(self.calls('terminal create')[-1][1]))
 
     def test_live(self):
         self.seed()

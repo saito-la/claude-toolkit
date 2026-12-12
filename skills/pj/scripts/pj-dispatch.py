@@ -619,7 +619,7 @@ def go(args, policy=None):
         return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
 
     key = digest(['query', r.normalize(query), bool(args.new or NEW_RE.search(query)), args.latest,
-                  body if query == rel else None])
+                  [agent, body] if query == rel else None])
     rid = digest(['id', args.request_id]) if args.request_id else key
     # 排他用の接続を分け、受付記録を確定してから起動する。異常終了時もOSが解放する。
     with closing(sqlite3.connect(state / 'dispatch-lock.sqlite', timeout=120)) as lock, closing(
