@@ -1,12 +1,16 @@
 #!/usr/bin/env node
-// Claude Code の使用状況を、セッション記録（~/.claude/projects/**/*.jsonl）から集計する。
-// 使い方と設計は同じスキルの SKILL.md が正本。
+// コーディングエージェント（Claude Code・Codex CLI・Antigravity CLI）の使用状況を、各エージェントの記録から集計する。
+// 読む記録だけをエージェントごとに書き分け、区間とトークンの数え方は共通にする。使い方と設計は同じスキルの SKILL.md が正本。
+//   Claude Code：~/.claude/projects/**/*.jsonl（CLAUDE_CONFIG_DIR があればその下）
+//   Codex：~/.codex/sessions/**/rollout-*.jsonl（CODEX_HOME があればその下）
+//   agy：~/.gemini/antigravity-cli/brain/<会話>/.system_generated/logs/transcript_full.jsonl
 //
-//   node claude-usage.mjs export  --machine <端末名> --out <DIR> [--idle-min 5]
+//   node claude-usage.mjs export  --machine <端末名> --out <DIR> [--idle-min 5] [--agent all|claude|codex|agy]
 //   node claude-usage.mjs summary --in <DIR> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--daily-out <CSV>]
 //                                 [--project <作業フォルダの名前の一部>] [--gap-min <分>]
 //
-// export は手元の記録から <DIR>/<端末名>-sessions.csv と <DIR>/<端末名>-spans.csv を書く（BOM 付き UTF-8）。
+// export は手元の記録から <DIR>/<端末名>-sessions.csv と <DIR>/<端末名>-spans.csv（Claude Code）、
+// <DIR>/<端末名>-codex-*.csv・<DIR>/<端末名>-agy-*.csv（Codex・agy）を書く（BOM 付き UTF-8、どれも agent の列を持つ）。
 // 既にファイルがあれば、今回の走査に無いセッションの行は残す（記録が消えた後も前回までの集計を失わない）。
 // summary は <DIR>/*-spans.csv を読み、端末ごとと全端末の集計を出す。
 // 依存は node の標準モジュールだけ（Windows の Git Bash でも動かすため）。
@@ -131,6 +135,11 @@ function categoryOf(entrypoint) {
   if (entrypoint === "claude-vscode") return "vscode";
   return "other";
 }
+const AGENTS = ["claude", "codex", "agy"];
+// Claude Code は以前からの名前（<端末名>-sessions.csv）のまま、ほかは <端末名>-<エージェント>-sessions.csv
+function agentFile(dir, machine, agent, kind) {
+  return path.join(dir, agent === "claude" ? `${machine}-${kind}.csv` : `${machine}-${agent}-${kind}.csv`);
+}
 function lastPathPart(p) {
   if (!p) return "";
   const parts = String(p).split(/[\\/]+/).filter(Boolean);
@@ -152,10 +161,7 @@ function isHumanPrompt(r) {
   return true;
 }
 
-function scan(idleMs) {
-  const files = listJsonl(path.join(claudeRoot(), "projects"));
-  const seenUuid = new Set();
-  const seenMsg = new Set();
+function newStore() {
   const S = new Map(); // sessionId -> 集計
   const get = (sid) => {
     let s = S.get(sid);
@@ -165,6 +171,13 @@ function scan(idleMs) {
     }
     return s;
   };
+  return { S, get };
+}
+
+function collectClaude(get) {
+  const files = listJsonl(path.join(claudeRoot(), "projects"));
+  const seenUuid = new Set();
+  const seenMsg = new Set();
   for (const f of files) {
     let text;
     try { text = fs.readFileSync(f, "utf8"); } catch { continue; }
@@ -206,7 +219,112 @@ function scan(idleMs) {
       if (!inSub && isHumanPrompt(r) && !Number.isNaN(ts)) s.prompts.push(ts);
     }
   }
+  return files.length;
+}
 
+function codexRoot() {
+  return process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+}
+// Codex の入口（originator）を Claude Code の入口の名前にそろえる。種別は categoryOf が決める
+function codexEntrypoint(originator, source) {
+  const o = String(originator || "");
+  if (/vscode/i.test(o)) return "claude-vscode";
+  if (o === "codex_exec" || source === "exec") return "exec";
+  return "cli";
+}
+function collectCodex(get) {
+  const files = listJsonl(path.join(codexRoot(), "sessions"));
+  const seenResp = new Set();
+  for (const f of files) {
+    let text;
+    try { text = fs.readFileSync(f, "utf8"); } catch { continue; }
+    let s = null, ep = "", inSub = false;
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      let r;
+      try { r = JSON.parse(line); } catch { continue; }
+      if (!r || typeof r !== "object") continue;
+      const p = r.payload && typeof r.payload === "object" ? r.payload : {};
+      const ts = r.timestamp ? Date.parse(r.timestamp) : NaN;
+      if (r.type === "session_meta") {
+        // 子のエージェント（スレッド）は親のセッションに寄せる。Claude Code のサブエージェントと同じ扱い
+        inSub = !!p.parent_thread_id;
+        s = get(p.parent_thread_id || p.id || p.session_id || path.basename(f, ".jsonl"));
+        ep = codexEntrypoint(p.originator, p.source);
+        if (p.cwd && !s.cwd) s.cwd = p.cwd;
+        if (p.cli_version) s.version = p.cli_version;
+      }
+      if (!s) continue;
+      if (!Number.isNaN(ts)) s.events.push([ts, ep]);
+      if (ep) s.ep.set(ep, (s.ep.get(ep) || 0) + 1);
+      if (r.type === "turn_context" && p.cwd && !s.cwd) s.cwd = p.cwd;
+      if (r.type === "event_msg" && p.type === "task_started" && !inSub && !Number.isNaN(ts)) {
+        const trig = p.turn_attribution && p.turn_attribution.turn_trigger;
+        if (!trig || trig === "user" || trig === "exec") s.prompts.push(ts);
+      }
+      if (r.type === "token_usage_record" && p.usage) {
+        const key = p.response_id || (p.turn_id + ":" + ts);
+        if (seenResp.has(key)) continue;
+        seenResp.add(key);
+        if (p.model) s.models.add(p.model);
+        if (inSub) s.subMsgs++;
+        const u = p.usage;
+        const cached = u.cached_input_tokens || 0;
+        s.usage.push({
+          ts,
+          input: Math.max(0, (u.input_tokens || 0) - cached),
+          output: u.output_tokens || 0,
+          cacheCreate: u.cache_write_input_tokens || 0,
+          cacheRead: cached,
+        });
+      }
+    }
+  }
+  return files.length;
+}
+
+function agyRoot() {
+  return path.join(os.homedir(), ".gemini", "antigravity-cli");
+}
+function collectAgy(get) {
+  const root = path.join(agyRoot(), "brain");
+  let convs = [];
+  try { convs = fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return 0; }
+  // 作業フォルダは会話の一覧（cache/conversation_metadata.json）の WorkspaceURIs にある
+  let meta = {};
+  try { meta = JSON.parse(fs.readFileSync(path.join(agyRoot(), "cache", "conversation_metadata.json"), "utf8")).conversations || {}; } catch {}
+  let n = 0;
+  for (const cid of convs) {
+    const f = path.join(root, cid, ".system_generated", "logs", "transcript_full.jsonl");
+    let text;
+    try { text = fs.readFileSync(f, "utf8"); } catch { continue; }
+    n++;
+    const s = get(cid);
+    const uri = ((meta[cid] && meta[cid].summary && meta[cid].summary.WorkspaceURIs) || [])[0] || "";
+    if (uri && !s.cwd) s.cwd = decodeURIComponent(uri.replace(/^file:\/\//, ""));
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      let r;
+      try { r = JSON.parse(line); } catch { continue; }
+      if (!r || typeof r !== "object") continue;
+      const ts = r.created_at ? Date.parse(r.created_at) : NaN;
+      if (!Number.isNaN(ts)) s.events.push([ts, "cli"]);
+      s.ep.set("cli", (s.ep.get("cli") || 0) + 1);
+      if (r.type === "USER_INPUT" && r.source === "USER_EXPLICIT" && !Number.isNaN(ts)) s.prompts.push(ts);
+      if (r.type === "PLANNER_RESPONSE" && (r.input_tokens || r.output_tokens)) {
+        if (r.model) s.models.add(r.model);
+        s.usage.push({ ts, input: r.input_tokens || 0, output: r.output_tokens || 0, cacheCreate: 0, cacheRead: r.cache_read_tokens || 0 });
+      }
+    }
+  }
+  return n;
+}
+
+const COLLECTORS = { claude: collectClaude, codex: collectCodex, agy: collectAgy };
+
+function scan(idleMs, agent) {
+  const { S, get } = newStore();
+  const files = COLLECTORS[agent](get);
   const sessions = [];
   const spans = [];
   for (const s of S.values()) {
@@ -277,15 +395,15 @@ function scan(idleMs) {
       });
     }
   }
-  return { files: files.length, sessions, spans };
+  return { files, sessions, spans };
 }
 
 const SESSION_COLS = [
-  "machine", "session_id", "project", "entrypoint", "category", "version", "first", "last", "active_min",
+  "machine", "agent", "session_id", "project", "entrypoint", "category", "version", "first", "last", "active_min",
   "prompts", "subagent_msgs", "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens", "models",
 ];
 const SPAN_COLS = [
-  "machine", "session_id", "category", "start", "end", "prompts",
+  "machine", "agent", "session_id", "category", "start", "end", "prompts",
   "input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens",
 ];
 
@@ -294,23 +412,33 @@ function cmdExport(a) {
   if (!a.out || a.out === true) die("--out <DIR> が要る");
   const idleMin = a["idle-min"] ? Number(a["idle-min"]) : 5;
   if (!(idleMin > 0)) die("--idle-min は正の数");
+  const want = a.agent && a.agent !== true ? String(a.agent) : "all";
+  const agents = want === "all" ? AGENTS : [want];
+  if (!agents.every((x) => AGENTS.includes(x))) die("--agent は all・claude・codex・agy のどれか");
   fs.mkdirSync(a.out, { recursive: true });
-  const res = scan(idleMin * 60000);
-  const sFile = path.join(a.out, `${machine}-sessions.csv`);
-  const pFile = path.join(a.out, `${machine}-spans.csv`);
-  const now = new Set(res.sessions.map((s) => s.session_id));
-  const keptS = readCsv(sFile).filter((r) => !now.has(r.session_id));
-  const keptP = readCsv(pFile).filter((r) => !now.has(r.session_id));
-  const sessions = [...keptS, ...res.sessions.map((s) => ({ machine, ...s }))].sort((x, y) => (x.first < y.first ? -1 : 1));
-  const spans = [...keptP, ...res.spans.map((s) => ({ machine, ...s }))].sort((x, y) => (x.start < y.start ? -1 : 1));
-  writeCsv(sFile, SESSION_COLS, sessions);
-  writeCsv(pFile, SPAN_COLS, spans);
-  const firsts = sessions.map((s) => s.first).filter(Boolean);
-  process.stdout.write(
-    `端末 ${machine}: 記録 ${res.files} ファイルを走査、今回 ${res.sessions.length} セッション` +
-      `（前回からの持ち越し ${keptS.length}）。期間 ${firsts[0] ? firsts[0].slice(0, 10) : "-"} ～ ` +
-      `${firsts.length ? firsts[firsts.length - 1].slice(0, 10) : "-"}\n${sFile}\n${pFile}\n`
-  );
+  for (const agent of agents) {
+    const res = scan(idleMin * 60000, agent);
+    const sFile = agentFile(a.out, machine, agent, "sessions");
+    const pFile = agentFile(a.out, machine, agent, "spans");
+    // 記録の無いエージェントは、前回までのファイルが無ければ作らない
+    if (!res.sessions.length && !fs.existsSync(sFile)) {
+      process.stdout.write(`端末 ${machine}・${agent}: 記録なし\n`);
+      continue;
+    }
+    const now = new Set(res.sessions.map((s) => s.session_id));
+    const keptS = readCsv(sFile).filter((r) => !now.has(r.session_id)).map((r) => ({ ...r, agent: r.agent || agent }));
+    const keptP = readCsv(pFile).filter((r) => !now.has(r.session_id)).map((r) => ({ ...r, agent: r.agent || agent }));
+    const sessions = [...keptS, ...res.sessions.map((s) => ({ machine, agent, ...s }))].sort((x, y) => (x.first < y.first ? -1 : 1));
+    const spans = [...keptP, ...res.spans.map((s) => ({ machine, agent, ...s }))].sort((x, y) => (x.start < y.start ? -1 : 1));
+    writeCsv(sFile, SESSION_COLS, sessions);
+    writeCsv(pFile, SPAN_COLS, spans);
+    const firsts = sessions.map((s) => s.first).filter(Boolean);
+    process.stdout.write(
+      `端末 ${machine}・${agent}: 記録 ${res.files} ファイルを走査、今回 ${res.sessions.length} セッション` +
+        `（前回からの持ち越し ${keptS.length}）。期間 ${firsts[0] ? firsts[0].slice(0, 10) : "-"} ～ ` +
+        `${firsts.length ? firsts[firsts.length - 1].slice(0, 10) : "-"}\n${sFile}\n${pFile}\n`
+    );
+  }
 }
 
 // ---------- summary ----------
@@ -367,7 +495,11 @@ function cmdSummary(a) {
   const since = a.since && a.since !== true ? String(a.since) : "";
   const until = a.until && a.until !== true ? String(a.until) : "";
   const inRange = (d) => (!since || d >= since) && (!until || d <= until);
-  let rows = files.flatMap((n) => readCsv(path.join(a.in, n)));
+  let rows = files.flatMap((n) => readCsv(path.join(a.in, n))).map((r) => ({ ...r, agent: r.agent || "claude" }));
+  if (a.agent && a.agent !== true && a.agent !== "all") {
+    rows = rows.filter((r) => r.agent === String(a.agent));
+    if (!rows.length) die(`エージェント ${a.agent} の記録が無い`);
+  }
   if (a.project && a.project !== true) {
     // spans には作業フォルダが無いので、sessions の project で絞る
     const proj = new Map();
@@ -436,6 +568,8 @@ function cmdSummary(a) {
   };
   for (const m of machines) report(m, rows.filter((r) => r.machine === m));
   if (machines.length > 1) report("全端末", rows);
+  const agentsSeen = [...new Set(rows.map((r) => r.agent))].sort();
+  if (agentsSeen.length > 1) for (const g of agentsSeen) report(`全端末・${g}`, rows.filter((r) => r.agent === g));
   process.stdout.write(lines.join("\n") + "\n");
   if (a["daily-out"] && a["daily-out"] !== true) {
     writeCsv(String(a["daily-out"]), Object.keys(daily[0] || { machine: "" }), daily);
@@ -447,4 +581,4 @@ const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
 if (cmd === "export") cmdExport(args);
 else if (cmd === "summary") cmdSummary(args);
-else die("使い方: claude-usage.mjs export --machine <端末名> --out <DIR> | summary --in <DIR> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--daily-out <CSV>] [--project <名前の一部>] [--gap-min <分>]");
+else die("使い方: claude-usage.mjs export --machine <端末名> --out <DIR> [--agent all|claude|codex|agy] | summary [--agent <名前>] --in <DIR> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--daily-out <CSV>] [--project <名前の一部>] [--gap-min <分>]");

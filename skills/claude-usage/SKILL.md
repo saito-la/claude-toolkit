@@ -1,9 +1,11 @@
 ---
 name: claude-usage
-description: Claude Code のセッション記録（~/.claude/projects の jsonl）から、端末ごとの使用時間・VS Code と CLI の割合・セッションの並行・依頼の数・トークン量を CSV に書き出し、複数の端末の分をまとめて集計するスキル。「使用状況を書き出して」「Claude の使用状況を集計して」「どれくらい Claude を使っているか調べて」「VS Code と CLI のどちらを使っているか」「セッションをいくつ並行しているか」と言われたときに使う。
+description: コーディングエージェント（Claude Code・Codex CLI・Antigravity CLI）のセッション記録から、端末ごとの使用時間・VS Code と CLI の割合・セッションの並行・依頼の数・トークン量を CSV に書き出し、複数の端末の分をまとめて集計するスキル。「使用状況を書き出して」「Claude の使用状況を集計して」「どれくらい Claude を使っているか調べて」「VS Code と CLI のどちらを使っているか」「セッションをいくつ並行しているか」と言われたときに使う。
 ---
 
-# Claude Code の使用状況
+# エージェントの使用状況
+
+Claude Code（`~/.claude/projects`）、Codex CLI（`~/.codex/sessions`）、Antigravity CLI（`agy`、`~/.gemini/antigravity-cli/brain`）の記録を読む。読み方だけをエージェントごとに書き分け、区間・依頼・トークンの数え方は共通にする。Codex の入力トークンはキャッシュから読んだ分を除いた数、`agy` はキャッシュへの書き込みの数が記録に無いので0にする。
 
 以下 `$SKILL` はこの SKILL.md が置かれているディレクトリの絶対パス。symlink 経由で読み込まれていても実体のディレクトリを解決して使う。依存は node だけで、Windows（Git Bash・PowerShell）でも Mac でも同じコマンドで動く。
 
@@ -15,6 +17,7 @@ description: Claude Code のセッション記録（~/.claude/projects の jsonl
 node "$SKILL/scripts/claude-usage.mjs" export --machine <端末名> --out <置き場>
 ```
 
+- `--agent all|claude|codex|agy` で読むエージェントを絞れる（既定は all）。Claude Code は `<端末名>-sessions.csv`・`-spans.csv`、Codex と `agy` は `<端末名>-codex-*.csv`・`<端末名>-agy-*.csv` に書き、どれも `agent` の列を持つ。記録の無いエージェントのファイルは作らない
 - `<置き場>/<端末名>-sessions.csv`：1セッション1行。プロジェクト（作業フォルダの名前だけ）・入口・最初と最後の時刻・動いていた分数・依頼の数・トークン・モデル
 - `<置き場>/<端末名>-spans.csv`：セッションが動いていた区間。集計はこちらから行う
 - どちらも BOM 付き UTF-8。依頼の文・応答の中身・ファイルの中身は書き出さない
@@ -28,7 +31,7 @@ node "$SKILL/scripts/claude-usage.mjs" export --machine <端末名> --out <置�
 node "$SKILL/scripts/claude-usage.mjs" summary --in <置き場> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--daily-out <日ごとのCSV>]
 ```
 
-端末ごとと全端末について、使った日数、使用時間、セッション延べ時間と平均の並行数、2つ以上が並行した時間、最大の並行数、CLI・VS Code・その他の割合、依頼の数、出力トークンを1行ずつ出す。`--daily-out` を付けると日ごとの表を CSV に書く。日ごとの表は spans から毎回作れるので、置き場に保存しなくてよい。
+端末ごとと全端末について（エージェントが2つ以上あれば、全端末のエージェントごとの行も）、使った日数、使用時間、セッション延べ時間と平均の並行数、2つ以上が並行した時間、最大の並行数、CLI・VS Code・その他の割合、依頼の数、出力トークンを1行ずつ出す。`--daily-out` を付けると日ごとの表を CSV に書く。日ごとの表は spans から毎回作れるので、置き場に保存しなくてよい。
 
 ある作業にかけた時間を見積もるときは、次の2つを足す。
 
