@@ -57,7 +57,7 @@ if [[ "$first_line" == DIRECT$'\t'* ]]; then
   # DIRECT は確信済み → 確認なしで即起動（pj-open.sh が dir 実在を保証）
   # 継続（-c）は前の会話に戻るだけなので、原文を依頼として渡さない
   open_args=("$relpath")
-  if [[ -n "$cont" ]]; then open_args+=("$cont"); else open_args+=(--request "$query"); fi
+  if [[ -n "$cont" ]]; then open_args+=("$cont" --request "$query"); else open_args+=(--request "$query"); fi
   [[ -n "$prompt_file" ]] && open_args+=(--prompt-file "$prompt_file")
   if bash "$OPEN" "${open_args[@]}" >&2; then
     printf 'OPENED\t%s\n' "$relpath"

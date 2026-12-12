@@ -79,10 +79,22 @@ fi
 # 打った原文に用件があれば、開いた先への最初の指示にする（用件を開いた先で打ち直さないため）。
 # 継続（-c）は前の会話に戻るだけなので渡さない
 request="${request:-$learn_query}"
+# 任意の共通受付。失敗しても別の起動経路で再試行しない。
+dispatcher="$HOME/.claude/pj-dispatch.py"
+if [[ ( -f "$dispatcher" || -L "$dispatcher" ) && "${PJ_LAUNCHER:-}" != iterm && "$dry_run" == 0 ]] && (( ! PJ_WIN )); then
+  opts=(--to "$relpath")
+  [[ -n "$prompt_file" ]] && opts+=(--prompt-file "$prompt_file")
+  (( continue_session )) && opts+=(--latest)
+  python3 "$dispatcher" go "${opts[@]}" -- "${request:-$relpath}" || exit $?
+  if [[ -n "$learn_query" ]]; then
+    python3 "$(dirname "${BASH_SOURCE[0]}")/pj-learn.py" record "$learn_query" "$relpath" >/dev/null 2>&1 || true
+  fi
+  exit 0
+fi
 if [[ -n "$request" ]] && (( ! continue_session && ! dry_run )); then
   [[ -z "$prompt_file" || -f "$prompt_file" ]] || { echo "pj-open.sh: 依頼文のファイルが無い: $prompt_file" >&2; exit 1; }
   prompt_file="$(python3 "$(dirname "${BASH_SOURCE[0]}")/pj-router.py" request "$request" "$relpath" \
-    ${prompt_file:+--body-file "$prompt_file"} --file)" || prompt_file=""
+    ${prompt_file:+--body-file "$prompt_file"} --file)" || exit 1
 fi
 
 # Orca が動いていれば、iTerm2 の窓ではなく Orca の作業場で開く（pj-orca.sh の冒頭）。継続（-c）は

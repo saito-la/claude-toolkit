@@ -224,11 +224,53 @@ def rank_candidates(paths, matches, scores=None):
     return out
 
 
+# 起動句だけを切り出す。本文中の別案件名や定型語には投票させない。
+PROVIDER = r"(?:claude(?: *code)?|codex|agy|antigravity)(?: *[(（][^）)]*[）)])? *で *"
+LAUNCH = re.compile(
+    rf"(?:{PROVIDER})?[「『【]?(?P<name>[^。、，,！？!?「」『』【】]+?)[」』】]? *"
+    rf"(?:の)? *(?:新しい|新規の?)? *(?:セッション|プロジェクト|作業場)? *(?:を|で|に)? *"
+    rf"(?:{PROVIDER})?(?:新しく|新規に|新規で)?(?:起動して|立ち上げて|開いて|再開して|起動する|開く|起動)"
+    r"(?:ください|下さい|ほしい)?", re.I)
+
+
+def launch_clause(query, entries):
+    names = {}
+    for e in entries:
+        path = e["path"]
+        for name in [path, path.split("/")[-1], *(e.get("aliases") or [])]:
+            if name:
+                names.setdefault(normalize(name), set()).add(path)
+    for m in LAUNCH.finditer(query):
+        raw = m["name"].strip()
+        # 丁寧語などが先行しても、英単語の末尾だけは拾わない。
+        for start in range(len(raw)):
+            if start and raw[start-1].isascii() and raw[start-1].isalnum():
+                continue
+            key = normalize(raw[start:])
+            if key in names:
+                begin = m.start() if not start else m.start("name") + start
+                task = query[:begin] + query[m.end():].lstrip(" 、。，,！!")
+                if m[0].endswith("再開して") and task.strip():
+                    task = "続き " + task
+                return sorted(names[key]), task.strip()
+    return [], query
+
+
+def explicit_targets(query, entries):
+    paths, _ = launch_clause(query, entries)
+    if paths:
+        return paths
+    path = literal_path(query, entries)
+    return [path] if path else []
+
+
 def route(query):
     entries = pj_recommend.load_or_build()
-    explicit = literal_path(query, entries)
+    explicit = explicit_targets(query, entries)
+    if len(explicit) == 1:
+        return ("DIRECT", explicit[0])
     if explicit:
-        return ("DIRECT", explicit)
+        return ("CANDIDATES", [(p, "明示先") for p in explicit])
     q_norm = match_text(query)
     fixed = [(entry["path"], "定型の依頼") for entry in entries if matches_pattern(q_norm, entry)]
     if len(fixed) == 1:
@@ -288,38 +330,29 @@ def cmd_route(query):
 # 依頼の中身があるかを測るときに、名前を除いた残りから落とす語。「recruitment の作業」
 # 「CRPC を開いて」は行き先を言っているだけで、開いた先へ渡す依頼の中身が無い。
 FILLER_RE = re.compile(r"[\s\W_]+|作業|プロジェクト|開いて|開く|始めたい|始める|やりたい|したい|やる|する|[のでをにはがとへ]")
-MARK = "（振り分け：「{query}」から {relpath} を選んで開いた。行き先が違うと言われたら /pj の「開いた先での訂正」に従う）"
+MARK = "（振り分け済み：{relpath}。起動・引き継ぎは完了。起動依頼を再実行せず、この場で用件だけを扱う）"
 
 
 def request_text(query, relpath, body=None):
-    """開いた先へ最初の指示として渡す文。末尾に振り分けの1行を付ける。
-
-    body（/pj が作業を移すときの起動文など）があればそれを、無ければ query を本文にする。
-    body が無く、query が行き先の名前（パスの各段・別名）だけなら空を返す。
-    「presentation」と打って開いた先で、claude が「presentation」を依頼と取り違えないため。
-    """
-    q = normalize(query)
-    if body is None:
-        names = [normalize(x) for x in relpath.split("/")]
-        is_request = False
-        for e in pj_recommend.load_or_build():
-            if e["path"] == relpath:
-                names += [normalize(a) for a in (e.get("aliases") or [])]
-                is_request = matches_pattern(match_text(query), e)
-                break
-        rest = q
-        for n in sorted(filter(None, names), key=len, reverse=True):
-            rest = rest.replace(n, " ")
-        if not is_request and len(FILLER_RE.sub("", rest)) < 4:
+    entries = pj_recommend.load_or_build()
+    paths, task = launch_clause(body if body is not None else query, entries)
+    if paths and relpath not in paths:
+        sys.exit("明示した起動先と転送先が異なるため停止")
+    if not paths and body is None and re.search(r"セッションを[^。、]*?(?:起動|開いて|立ち上げ)", query):
+        sys.exit("起動先を特定できないため原文を転送しません")
+    if not paths and body is None:
+        entry = next((e for e in entries if e["path"] == relpath), {})
+        names = [relpath, *relpath.split("/"), *(entry.get("aliases") or [])]
+        if not matches_pattern(match_text(query), entry) and any(
+                normalize(task) in (normalize(n), normalize(n) + "の作業") for n in names):
             return ""
-        body = query.strip()
-    return body.rstrip() + "\n\n" + MARK.format(query=" ".join(query.split()), relpath=relpath)
+    if not task.strip():
+        return ""
+    return MARK.format(relpath=relpath) + chr(10) + task.strip()
 
 
 def cmd_request(argv):
-    """request "<原文>" <relpath> [--body-file <f>] [--file]
-    --file なら一時ファイルに書いてそのパスを出す（body-file は消す）。渡す文が無ければ
-    body-file のパスをそのまま（無ければ空を）出す。"""
+    """request "<原文>" <relpath> [--body-file <f>] [--file]。用件が無い場合は空を返す。"""
     args, body_file, to_file = [], None, False
     it = iter(argv)
     for a in it:
@@ -340,7 +373,7 @@ def cmd_request(argv):
             print(text)
         return 0
     if not text:
-        print(body_file or "")
+        print("")
         return 0
     fd, path = tempfile.mkstemp(prefix="pj-request.")
     with os.fdopen(fd, "w", encoding="utf-8") as fh:

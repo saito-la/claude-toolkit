@@ -6,7 +6,7 @@
 # 載るようにするため。入れ方と設定は claude-toolkit の tools/orca/README.md。
 #
 #   pj-orca.sh --check                       Orca で開けるなら 0、開けないなら 1
-#   pj-orca.sh <relpath> [--agent claude|codex [--model <実名>] [--effort <段階>]] [--prompt-file <file>] [--request "<原文>"]
+#   pj-orca.sh <relpath> [--agent claude|codex|agy [--model <実名>] [--effort <段階>]] [--prompt-file <file>] [--request "<原文>"]
 #   pj-orca.sh --resume <ID> --dir <dir> [--prompt-file <file>]
 #   pj-orca.sh --continue <relpath> [--prompt-file <file>]
 #   pj-orca.sh --focus <dir> [--match "<最後の依頼の文>"] [--prompt-file <file>]
@@ -91,7 +91,8 @@ while [[ $# -gt 0 ]]; do
     *) if [[ -z "$relpath" ]]; then relpath="$1"; shift; else echo "pj-orca.sh: 引数が多すぎます: $1" >&2; exit 2; fi ;;
   esac
 done
-[[ "$agent" == "claude" || "$agent" == "codex" ]] || { echo "pj-orca.sh: --agent は claude か codex" >&2; exit 2; }
+[[ "$agent" == "claude" || "$agent" == "codex" || "$agent" == "agy" ]] || { echo "pj-orca.sh: --agent は claude / codex / agy" >&2; exit 2; }
+[[ "$agent" == claude || -z "$cont$focus" ]] || { echo "この操作には共通受付が必要" >&2; exit 2; }
 [[ -z "$model$effort" || "$agent" == "codex" ]] || { echo "pj-orca.sh: --model・--effort は --agent codex のときだけ" >&2; exit 2; }
 [[ -z "$prompt_file" || -f "$prompt_file" ]] || { echo "pj-orca.sh: 依頼文のファイルが無い: $prompt_file" >&2; exit 2; }
 [[ -z "$resume" || -n "$dir" ]] || { echo "pj-orca.sh: --resume には --dir が要る" >&2; exit 2; }
@@ -121,7 +122,7 @@ keep_prompt() {
 # （終了コード 3。依頼文は残す）。claude 以外（codex）には付けない
 claude_env=""
 resolve_claude_env() {  # <relpath>
-  [[ "$agent" == "claude" || -n "$resume" ]] || return 0
+  [[ "$agent" == "claude" ]] || return 0
   claude_env="$(pj_claude_home "$1")" && return 0
   claude_env=""
   echo "pj-orca.sh: $1 の専用アカウントのフォルダを引けない。開かずに止めた" >&2
@@ -376,6 +377,16 @@ run_in() {  # <worktree> <command> [端末の題名]
     || { echo "pj-orca.sh: 端末の起動に失敗した（作業場は残っている: $1）" >&2; return 1; }
 }
 
+resume_in() {
+  local cmd=("$agent")
+  case "$agent" in
+    claude) cmd+=(--resume "$resume") ;;
+    codex) cmd+=(resume "$resume") ;;
+    agy) cmd+=(--conversation "$resume"); [[ -z "$prompt_file" ]] || cmd+=(-i) ;;
+  esac
+  run_in "$wt" "$(launch_line "$1" "${cmd[@]}")" "$agent"
+}
+
 # ---- --resume: 作業場の中で claude --resume ----
 if [[ -n "$resume" ]]; then
   [[ "$resume" =~ ^[0-9a-f-]+$ ]] || { echo "pj-orca.sh: セッション ID の形ではない: $resume" >&2; exit 2; }
@@ -387,7 +398,7 @@ if [[ -n "$resume" ]]; then
     sub="$(git -C "$dir" rev-parse --show-prefix 2>/dev/null)"; sub="${sub%/}"
     top="$(dirname "$top")"
     [[ "$top" == "$PROJECTS/"* ]] && resolve_claude_env "${top#"$PROJECTS"/}${sub:+/$sub}"
-    run_in "$wt" "$(launch_line "$dir" claude --resume "$resume")" || exit 1
+    resume_in "$dir" || exit 1
     done_msg "→ セッション $resume を Orca の作業場 $(basename "$(pj_posix "$wt")") で再開しました"
   fi
   [[ "$dir" == "$PROJECTS/"* ]] || { echo "pj-orca.sh: Orca の作業場でも ~/Projects の中でもない: $dir" >&2; exit 1; }
@@ -477,7 +488,7 @@ open_workspace() {
 
 if [[ -n "$resume" ]]; then
   open_workspace
-  run_in "$wt" "$(launch_line "${sub:+$(pj_posix "$wt")/$sub}" claude --resume "$resume")" || exit 1
+  resume_in "${sub:+$(pj_posix "$wt")/$sub}" || exit 1
   done_msg "→ セッション $resume を Orca の新しい作業場 $name で再開しました$base_note"
 fi
 
@@ -486,7 +497,7 @@ if [[ -n "$request" ]]; then
 fi
 
 # 専用アカウントの案件は、Orca の agent 起動（選択に従う）ではなく端末の起動に CLAUDE_CONFIG_DIR を付ける
-if [[ -z "$sub" && -z "$claude_env" ]] && (( ! PJ_WIN )); then
+if [[ -z "$sub" && -z "$claude_env" && "$agent" != agy ]] && (( ! PJ_WIN )); then
   args=(--agent "$agent" --surface terminal)
   [[ -n "$model" ]] && args+=(--model "$model")
   [[ -n "$effort" ]] && args+=(--effort "$effort")
@@ -495,6 +506,7 @@ if [[ -z "$sub" && -z "$claude_env" ]] && (( ! PJ_WIN )); then
 else
   open_workspace
   agent_args=()
+  [[ "$agent" == agy && -n "$prompt_file" ]] && agent_args+=(-i)
   [[ -n "$model" ]] && agent_args+=(-m "$model")
   [[ -n "$effort" ]] && agent_args+=(-c "model_reasoning_effort=$effort")
   run_in "$wt" "$(launch_line "$(pj_posix "$wt")${sub:+/$sub}" "$agent" ${agent_args[@]+"${agent_args[@]}"})" "$agent" || exit 1
