@@ -12,7 +12,7 @@
   python3 ~/.claude/hooks/agent-hook-selftest.py --json    # 結果を JSON で（drift-check が読む）
 
 確かめるのは入口の読み替えと、各エージェントの出力の形まで。エージェント自身が出力をどう扱うかは
-AGENT-GAPS.md の 4.3 の課題で、実際のエージェントで確かめる。
+AGENT-GAPS.md の 4.4 の課題で、実際のエージェントで確かめる。
 """
 import json
 import os

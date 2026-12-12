@@ -223,7 +223,7 @@ MCP の送信を検査するには、同じコマンドを `"matcher": "mcp__.*_
 
 ## 人物情報のプロトコルの読み込み
 
-`guides/PERSON-PROTOCOL.md`（人名の漢字・役職を推測しない等の規則）と、あれば `PERSON-PROTOCOL-local.md` を、`SessionStart` の matcher `startup|resume|clear|compact` で標準出力に出し、文脈へ流し込む。スクリプトは置かず `cat` だけで、`install.py` の `ensure_person_protocol_hook` が登録する（既に SessionStart で読ませている設定には触らない）。要約（compact）を含めるのは、指示ファイルから読ませた規則が要約の後に埋もれるため（下の「応答の言語の検査」の経緯と同じ）。2026-11-29 まで配布先では登録されず、齋藤の環境でも要約のときには読み直していなかった。
+`guides/PERSON-PROTOCOL.md`（人名の漢字・役職を推測しない等の規則）と、あれば `PERSON-PROTOCOL-local.md` を、`SessionStart` の matcher `startup|resume|clear|compact` で標準出力に出し、文脈へ流し込む。中身は `person-protocol.sh`（`cat` するだけ）で、`install.py` の `ensure_person_protocol_hook` が登録する。以前の `cat` を `settings.json` に直接書いた登録は、同じ関数が外して置き換える。スクリプトにしたのは、冒頭の宣言で Codex と `agy` にも同じものを渡すため（2026-12-12、下の「複数のエージェントでのフック」）。要約（compact）を含めるのは、指示ファイルから読ませた規則が要約の後に埋もれるため（下の「応答の言語の検査」の経緯と同じ）。2026-11-29 まで配布先では登録されず、齋藤の環境でも要約のときには読み直していなかった。
 
 ## 応答の言語の検査
 
@@ -280,7 +280,7 @@ MCP の送信を検査するには、同じコマンドを `"matcher": "mcp__.*_
 
 ### 登録
 
-Codex：システムの層の `/etc/codex/hooks.json` に `codex-system-hooks.json` を置く。SessionStart・UserPromptSubmit・PreToolUse・PostToolUse・Stop の5つから `agent-hook.py` を呼ぶ。`~/.codex/hooks.json` には置かない。ユーザーの層のフックは、Codex の `/hooks` で人が1件ずつ信頼するまで動かず（`config.toml` の `hooks.state` に記録する内容のハッシュが要る）、`codex exec` では黙って飛ばされる。システムの層（`/etc/codex/`）のフックは管理されたものとして扱われ、信頼の手続き無しに動き、無効にもできない。Orca などが `~/.codex/hooks.json` に書き込むものと混ざらない利点もある。
+Codex：システムの層の `/etc/codex/hooks.json` に `codex-system-hooks.json` を置く。SessionStart・UserPromptSubmit・PreToolUse・PostToolUse・Stop・SessionEnd の6つから `agent-hook.py` を呼ぶ。SessionStart には `additionalContextLimit: 16000` を付け、人物情報のプロトコルが省かれずに入るようにしてある（AGENT-GAPS.md の C6）。SessionEnd は Codex の決まりで時間切れが最大3秒なので、時間のかかるスクリプトは切り離して起動する（AGENT-GAPS.md の G3）。`~/.codex/hooks.json` には置かない。ユーザーの層のフックは、Codex の `/hooks` で人が1件ずつ信頼するまで動かず（`config.toml` の `hooks.state` に記録する内容のハッシュが要る）、`codex exec` では黙って飛ばされる。システムの層（`/etc/codex/`）のフックは管理されたものとして扱われ、信頼の手続き無しに動き、無効にもできない。Orca などが `~/.codex/hooks.json` に書き込むものと混ざらない利点もある。
 
 ```bash
 sudo install -d -m 755 /etc/codex
@@ -297,7 +297,7 @@ osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"
 
 ### 確かめ方
 
-置いたあと、各エージェントに守る場所のファイルの `rm` を頼み、止まることを見る。`AGENT_HOOK_DEBUG` を付けて起動すると、どのスクリプトが呼ばれ、何を返したかが残る。
+置いたあと、`python3 ~/.claude/hooks/agent-hook-selftest.py` で入口の自己点検を回す（Codex と `agy` の形の入力を15の組で流し、期待どおりの出力が返るかを見る。相手に届く操作や削除は起きない）。続けて、各エージェントに守る場所のファイルの `rm` を頼み、止まることを見る。`AGENT_HOOK_DEBUG` を付けて起動すると、どのスクリプトが呼ばれ、何を返したかが残る。
 
 2026-12-12、musashi2 の Codex 0.177.1 と `agy` 1.5.29 で確かめたこと：
 
@@ -308,6 +308,8 @@ osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"
 - 見出しの検査（`md-heading-convention.py`）の指摘が、Codex（`apply_patch` で作った md）と `agy` の両方に届いた
 - 言語の検査（`language-guard.py`）が、英語で答えた `agy` に日本語での出し直しを求め、`agy` が答え直した。Codex は模擬の入力で、「英語で」と頼んだ回を除くことも確かめた
 - 未コミットの知らせ（`uncommitted-repos-check.py`）が、Codex の応答の終わりに返された
+- `settings.json` にコマンドを直接書いていた登録（起動時の点検、Google の MCP のトークンの点検、md を VS Code で開く処理、設定の同期、使用量の送信）をスクリプトにし、Orca 自身のものを除く全部のフックに宣言を書いた。Codex の起動時に人物情報のプロトコルが渡り、Codex の SessionEnd で設定の同期と使用量の送信が切り離して起動した
+- 完了の Chat 通知は、どのエージェントの完了かを本文に出す（手元の模擬の受け口で、`agy` の完了の本文を確かめた）
 
 ### 限界
 
