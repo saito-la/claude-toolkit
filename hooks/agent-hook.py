@@ -20,12 +20,14 @@
   edit_file の Path・Target・Replacement）。UserPromptSubmit に当たるイベントは無いので、各ターンの最初の
   PreInvocation（invocationNum が 0）を当てる。PostToolUse は結果に意見を添える手段が無いので、知らせたい
   ことを会話ごとの小さなファイルに置き、次の PreInvocation でシステムメッセージとして渡す
-- エージェントの transcript はスクリプトに渡さない（形が Claude Code と違い、読み違えるため）。agy の Stop には
-  最後の応答の本文が来ないので、agy の transcript から取り出して last_assistant_message に入れる
+- エージェントの transcript はスクリプトに渡さない（形が Claude Code と違い、読み違えるため）。代わりに、依頼の文・
+  Write と Edit で書いたファイル・最後の応答を、Claude Code の transcript と同じ形の控えに書き足し、その控えを
+  transcript_path として渡す（~/.cache/agent-hook/transcripts/、本人だけが読める）。agy の Stop には最後の応答の
+  本文が来ないので、agy の transcript から取り出して last_assistant_message と控えに入れる
 
 どこで失敗しても、エージェントの動きは止めない（例外は握りつぶし、何も返さない）。環境変数 AGENT_HOOK_DEBUG に
 フォルダを渡すか、~/.cache/agent-hook/debug/ を作っておくと、受け取った入力と返した出力をそこに書く（確かめるとき用）。設計と経緯は hooks/README.md
-「複数のエージェントでのフック」。
+「複数のエージェントでのフック」、エージェントごとの違いと版が上がったときに測り直す項目は hooks/AGENT-GAPS.md。
 """
 import json
 import os
@@ -86,7 +88,9 @@ def scripts_for(agent, event, value):
         pairs, agents = declared(p)
         if agent not in agents:
             continue
-        if any(e == event and matches(m, value) for e, m in pairs):
+        # Codex と agy の PostToolUse は失敗したツールの後にも来るので、Claude Code の PostToolUseFailure の宣言も拾う
+        evs = {event, "PostToolUseFailure"} if event == "PostToolUse" else {event}
+        if any(e in evs and matches(m, value) for e, m in pairs):
             out.append(p)
     return out
 
@@ -182,6 +186,47 @@ def normalize(agent, event, data):
                              stop_hook_active=bool(data.get("continuationActive")),
                              last_assistant_message=agy_last_reply(data.get("transcriptPath")))]
     return None, []
+
+
+# ---- Claude Code の形の transcript の控え ------------------------------------------
+
+TX_DIR = Path.home() / ".cache" / "agent-hook" / "transcripts"
+TX_MAX_LINES = 400
+
+
+def tx_path(agent, session):
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(session or "x"))[:80]
+    return TX_DIR / ("%s-%s.jsonl" % (agent, safe))
+
+
+def tx_append(path, rec):
+    """控えに1行足す。長くなったら古い行から捨てる（言語の検査は直近のターン、未コミットの知らせは書いたファイルしか読まない）。"""
+    try:
+        TX_DIR.mkdir(parents=True, exist_ok=True)
+        os.chmod(TX_DIR, 0o700)
+        lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        lines.append(json.dumps(rec, ensure_ascii=False))
+        path.write_text("\n".join(lines[-TX_MAX_LINES:]) + "\n", encoding="utf-8")
+        os.chmod(path, 0o600)
+    except Exception:
+        pass
+
+
+def tx_record(agent, cevent, payloads):
+    """入力から控えに書き足し、各入力の transcript_path を控えにする。"""
+    for p in payloads:
+        path = tx_path(agent, p.get("session_id"))
+        if cevent == "UserPromptSubmit" and p.get("prompt"):
+            tx_append(path, {"type": "user", "message": {"role": "user", "content": p["prompt"]}})
+        elif cevent == "PostToolUse" and p.get("tool_name") in ("Write", "Edit"):
+            fp = (p.get("tool_input") or {}).get("file_path")
+            if fp:
+                tx_append(path, {"type": "assistant", "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "name": p["tool_name"], "input": {"file_path": fp}}]}})
+        elif cevent == "Stop" and isinstance(p.get("last_assistant_message"), str) and p["last_assistant_message"].strip():
+            tx_append(path, {"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "text", "text": p["last_assistant_message"]}]}})
+        p["transcript_path"] = str(path) if path.exists() else ""
 
 
 # ---- スクリプトの実行と出力のまとめ -------------------------------------------------
@@ -304,6 +349,8 @@ def emit_agy(event, cevent, agg, data):
         put_pending(data, agg["block"] + agg["context"] + agg["message"])
         return {}
     if event == "Stop":
+        # 止めずに知らせるだけの手段が Stop に無いので、知らせ（systemMessage）は次のモデルの呼び出しの前に渡す
+        put_pending(data, agg["message"])
         if agg["block"]:
             return {"decision": "continue", "reason": "\n".join(agg["block"])}
         return {"decision": ""}
@@ -368,6 +415,8 @@ def main():
         data = {}
     debug("in-" + agent + "-" + event, data)
     cevent, payloads = normalize(agent, event, data)
+    if cevent:
+        tx_record(agent, cevent, payloads)
     results = []
     for p in payloads:
         p.setdefault("hook_event_name", cevent)

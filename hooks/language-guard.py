@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # hook-events: SessionStart[compact] Stop  （settings.json に要る登録。drift-check が照合する。書式は hooks/README.md「登録」）
+# hook-agents: claude codex agy  （動かすエージェント。agent-hook.py が読む。書式は hooks/README.md「複数のエージェントでのフック」）
 """応答の言語を日本語に保つ。instructions/language.md を機械で守らせる。
 
 - SessionStart（matcher: compact）：language.md を標準出力に出し、要約の直後の文脈へ規則を

@@ -1,0 +1,232 @@
+# エージェントごとのフックの違い
+
+作成日：2026-12-12
+改訂日：2026-12-12
+
+## 1. この文書の使い方
+
+### 1.1. 扱う範囲
+
+Claude Code 用に書いたフックのスクリプトを、Codex CLI と Antigravity CLI（`agy`）でも同じに動かす入口 `agent-hook.py`（仕組みは [README.md](README.md)「複数のエージェントでのフック」）について、次の2つを1か所にまとめる。
+
+- 揃わない点（2章）：エージェント側の機能の差で、Claude Code と同じ動きにならないところと、入口での扱い
+- 入口が前提にしている各エージェントの仕様（3章）：版が上がって変わると、入口が黙って働かなくなるところ
+
+各項目に確かめた版を書いた。エージェントの版が上がったら、3章を4章の方法で測り直し、変わったところを直して5章に記録する。項目の番号（C1・A1 など）は、ほかの文書やコミットから参照するときに使う。
+
+### 1.2. 確かめた版
+
+- Claude Code 2.1.332
+- Codex CLI 0.177.1（文書は [Codex の hooks の文書](https://learn.chatgpt.com/docs/hooks)、2026-12-12 に読んだ）
+- Antigravity CLI（`agy`）1.5.29（文書は同梱の `~/.gemini/antigravity-cli/builtin/skills/agy-customizations/docs/hooks.md`）
+- いずれも macOS（musashi2）、2026-12-12
+
+## 2. 揃わない点
+
+### 2.1. Codex CLI
+
+C1 確認（ask）を扱えない
+
+- 違い：PreToolUse の `permissionDecision: "ask"` を扱えず、フックの失敗として記録したうえでツールを実行してしまう
+- 入口での扱い：`ask` を `deny` に読み替え、理由に「Codex は確認の画面を出せないため止めた。実行するならユーザーが自分で行う」を足す
+- 影響：送信の検査は、Claude Code では「確認」、Codex では「止める」になる。送ると決めたら人が自分で実行する
+- 版が上がったら：文書の PreToolUse の「Unsupported」に `ask` が残っているかを見る。外れたら `deny` への読み替えをやめる
+
+C2 Codex の外で動くツールはフックを通らない
+
+- 違い：`WebSearch` のように Codex のサーバー側で動くツールは、PreToolUse・PostToolUse の対象にならない
+- 入口での扱い：無し（扱えない）
+- 影響：Web の検索や取得を検査で止めることはできない。今の検査は Web の操作を対象にしていないので、実害は無い
+
+C3 ファイルの編集が apply_patch の1つのツールで来る
+
+- 違い：ファイルの作成・編集は `apply_patch` で、`tool_input.command` にパッチの文字列が入る。Claude Code の `Write`・`Edit` と `file_path` の形ではない
+- 入口での扱い：パッチの `*** Add File:` を `Write`（`file_path`・`content`）、`*** Update File:` を `Edit`（`file_path`・`old_string`・`new_string`）に分け、ファイルごとにスクリプトを呼ぶ。`*** Move to:` は移動先のパスに替え、`*** Delete File:` は呼ばない。相対パスは `cwd` からのパスにする
+- 影響：行の位置（`@@`）は見ないので、`old_string`・`new_string` は変更の行を寄せ集めたものになる。今のスクリプトは `file_path` を読んでファイルの中身を見るだけなので、実害は無い。シェルのリダイレクトで書いたファイルは、Claude Code の Bash と同じく拾えない
+- 確かめたこと：`apply_patch` で `# 計画（案）` の md を作らせると、見出しの検査の指摘が Codex に届いた（12/12）
+- 版が上がったら：パッチの書式（`*** Begin Patch` などの行の名前）と、`tool_input` の中のキーの名前（`command`）を見る
+
+C4 応答の終わりのフックに依頼の文が来ない
+
+- 違い：Stop の入力に `last_assistant_message` はあるが、その回の依頼の文は無い。transcript は形が Claude Code と違う
+- 入口での扱い：UserPromptSubmit で依頼の文を控え（C5 の控え）、Stop のときに transcript として渡す
+- 影響：言語の検査の「英語で答えるよう頼まれた回は除く」が、Claude Code と同じに効く（12/12 に模擬の入力で確かめた）
+
+C5 エージェントの transcript を渡さない
+
+- 違い：Codex の `transcript_path` は形が決まっておらず（文書に「format not stable」）、Claude Code の transcript とは違う
+- 入口での扱い：エージェントの transcript は渡さず、依頼の文・`Write` と `Edit` で書いたファイル・最後の応答を、Claude Code の transcript と同じ形の控え（`~/.cache/agent-hook/transcripts/`、本人だけが読める、1本あたり最新の400行）に書き足し、それを `transcript_path` として渡す
+- 影響：transcript を読むスクリプトのうち、控えに無いもの（ツールの結果の本文、思考など）を読むものは、Claude Code と同じには動かない。今のスクリプトが読むのは依頼の文・応答の文・書いたファイルだけ
+- 版が上がったら：スクリプトが transcript から読むものを増やしたら、控えにも足す
+
+C6 起動時に渡す文脈の大きさに上限がある
+
+- 違い：SessionStart の `additionalContext` は、既定で約2,500 トークンを超えると、頭と尻尾だけを残して中ほどが省かれる（全文は一時フォルダに保存される）。登録の `additionalContextLimit` で上限を変えられ、0 にすると省かない
+- 入口での扱い：今の登録（`codex-system-hooks.json`）は既定のまま
+- 影響：PERSON-PROTOCOL のような長い文書を起動時に渡すと、中ほどが省かれる。渡すことにしたら、登録に `additionalContextLimit` を足す
+
+C7 ユーザーの層のフックは信頼の手続きが要る
+
+- 違い：`~/.codex/hooks.json`（ユーザーの層）のフックは、Codex の `/hooks` で人が1件ずつ信頼するまで動かず、`codex exec` では黙って飛ばされる。システムの層（`/etc/codex/hooks.json`）は管理されたものとして扱われ、手続き無しに動き、無効にもできない
+- 入口での扱い：システムの層に置く。置くには管理者権限が要り、端末ごとに1回行う
+- 影響：配布先（CRPC のメンバーなど）では、各自が管理者権限で置き換える必要がある。置き換えていない端末では、以前の `codex-guard.py` の登録が残り、PreToolUse の検査だけが動く
+- 版が上がったら：システムの層のファイルの場所と、単独の `hooks.json` が読まれる条件（同じ場所に `config.toml` が無いこと）を見る
+
+C8 同じイベントの複数のフックは同時に走る
+
+- 違い：同じイベントに当たるフックは、ファイルをまたいで同時に起動される。Orca が `~/.codex/hooks.json` に書く状態の表示のフックと、入口は順不同で走る
+- 入口での扱い：入口の中ではスクリプトを順に呼ぶ（PreToolUse は最初の拒否で打ち切る）
+- 影響：Orca の状態の表示と検査の順序に依存する処理は作らない
+
+C9 失敗したツールの後のイベントが分かれていない
+
+- 違い：Claude Code には PostToolUseFailure があるが、Codex は失敗したシェルの後にも PostToolUse を呼ぶ
+- 入口での扱い：PostToolUse のときに、PostToolUseFailure を宣言したスクリプトも呼ぶ
+
+C10 応答の終わりのフックの「知らせ」は画面の警告になる
+
+- 違い：Stop の `systemMessage` は画面に警告として出る。Claude Code と同じく、モデルには渡らない
+- 入口での扱い：そのまま渡す
+- 確かめたこと：未コミットの知らせが Codex の Stop で返された（12/12）
+
+### 2.2. Antigravity CLI
+
+コマンド名は `agy`。
+
+A1 何も言わないときに `{}` を返すと拒否になる
+
+- 違い：PreToolUse で `{}`（`decision` の無い JSON）を返すと、ツールの呼び出しが「pre-tool hook に拒否された」として止まる。同梱の文書は「失敗したフックは通す」と書いているが、実際は止まった。何も出力しなければ通る（Orca の `agy` 用のフックも PreToolUse では何も出力しない）
+- 入口での扱い：PreToolUse で言うことが無いときは何も出力しない。`allow` は返さない（`agy` 自身の許可の仕組みを飛ばさないため）
+- 版が上がったら：作業場の `.agents/hooks.json` に `{}` を返すフックを置き、ファイルの作成が止まるかを見る（4.2）
+
+A2 発言の時点のイベントが無い
+
+- 違い：UserPromptSubmit に当たるイベントが無い。PreInvocation はモデルを呼ぶたびに来て、ターンの最初が `invocationNum` 0。依頼の文は `lastUserInput` に入る
+- 入口での扱い：`invocationNum` が 0 の PreInvocation を UserPromptSubmit に当て、`lastUserInput` を `prompt` にする。止めるときは `errorMessage` と `terminationBehavior: "terminate"` を返す
+- 確かめたこと：終了の印を外すフックが `agy` で動いた（12/12）
+
+A3 ツールの後に意見を添える手段が無い
+
+- 違い：PostToolUse の出力は `overwriteResult`（ツールの結果を置き換える）だけで、結果に意見を添えたり、モデルに知らせたりする項目が無い
+- 入口での扱い：知らせたいこと（見出しの検査の指摘など）を会話ごとのファイル（`artifactDirectoryPath/scratch/.agent-hook-pending.json`）に置き、次の PreInvocation でシステムメッセージとして渡す。PreInvocation はツールの結果を受けてモデルを呼び直す前に毎回来るので、同じターンの中で遅れずに届く
+- 影響：Claude Code ではツールの結果として届くものが、`agy` では別のシステムメッセージとして届く
+- 確かめたこと：見出しの検査の指摘が `agy` に届き、`agy` が指摘の中身を報告した（12/12）
+
+A4 応答の終わりに、止めずに知らせる手段が無い
+
+- 違い：Stop の出力は `decision` と `reason` だけで、`continue` にすると続きの処理を強いる。Claude Code の `systemMessage` のように、人の画面にだけ出す手段が無い
+- 入口での扱い：止める（`decision: "block"`）ものは `continue` にし、`reason` を渡す。知らせ（`systemMessage`）は A3 と同じファイルに置き、次のターンの最初のモデルの呼び出しの前に渡す
+- 影響：未コミットの知らせは、人の画面ではなく、次のターンでモデルに届く。`-p` の1回きりの実行では届かない
+- 試していない手：PostInvocation の `injectSteps` の `systemMessage` に `metadata.user_markdown` を付けると、人にだけ見せられると文書にある。最後の応答の後にも PostInvocation が来るなら、人の画面に出せる
+
+A5 応答の終わりに最後の応答の本文が来ない
+
+- 違い：Stop の入力に最後の応答の本文が無い
+- 入口での扱い：`transcriptPath` の jsonl を後ろから読み、`type` が `PLANNER_RESPONSE` で `content` のある記録を最後の応答とする
+- 影響：transcript の形は文書の上で「製品ごとに違う」とされ、版で変わり得る
+- 確かめたこと：英語で答えた `agy` に、言語の検査が日本語での出し直しを求め、`agy` が日本語で答え直した（12/12）
+- 版が上がったら：transcript の最後の記録の `type` と本文の項目を見る
+
+A6 会話の要約のイベントが無い
+
+- 違い：Claude Code の SessionStart の `compact`（要約の後）に当たるイベントが無い
+- 入口での扱い：無し
+- 影響：言語の検査の「要約の後に規則を読み直させる」部分は `agy` では動かない
+
+A7 ツールの名前と引数が違う
+
+- 違い：シェルは `run_command`（`CommandLine`）、新しいファイルは `write_file`（`Path`・`Content`・`Overwrite`）、編集は `edit_file`（`Path`・`Target`・`Replacement`）。入力のキーは camelCase
+- 入口での扱い：それぞれ `Bash`（`command`）、`Write`（`file_path`・`content`）、`Edit`（`file_path`・`old_string`・`new_string`）に読み替える。ほかのツールは名前も引数もそのまま渡す（宣言の matcher に当たらないので呼ばれない）
+- 影響：`agy` の MCP のツールの名前の形はまだ測っていない。MCP を持たせるときに測り、`mcp__<server>__<tool>` へ読み替える
+- 版が上がったら：4.2 の方法で、シェル・作成・編集のツールの名前と引数を採り直す
+
+A8 出力の形を厳しく読む
+
+- 違い：出力は protojson として厳しく読まれ、知らない項目があると出力全体が無効になる（例：PreInvocation に `additionalContext` を入れる）
+- 入口での扱い：イベントごとに文書のとおりの項目だけを返す
+
+A9 フックの完了を待ってから進む
+
+- 違い：フックは同期で走り、終わるまでエージェントが待つ。既定の時間切れは30秒
+- 入口での扱い：登録の時間切れを60秒にした。入口は宣言の合うスクリプトだけを呼ぶ
+- 影響：フックを増やすと、ツールの呼び出しのたびの待ちが延びる。広げたら測る
+
+A10 同じファイルにほかの仕組みも書く
+
+- 違い：`~/.gemini/config/hooks.json` は名前ごとのフックの集まりで、Orca が `orca-status` の名前で書く。作業場の `.agents/hooks.json` も読まれる
+- 入口での扱い：`install.py` は `claude-toolkit` の名前の項目だけを書き換える
+
+A11 Windows では cmd でコマンドを実行する
+
+- 違い：Windows では `cmd /c` で実行し、sh の構文が使えない
+- 入口での扱い：登録は Python とスクリプトの絶対パスだけを並べる。Windows での動きはまだ確かめていない
+
+A12 Orca から起動した直後の1回で、作業場を閉じるフックが効かなかった
+
+- 違い：Orca から起動した `agy` で、起動の直後にログインし直しが入った回は、終了の印を置いても作業場が閉じなかった。そのときは入力の記録を取っておらず、原因は切り分けていない。2回目と3回目は閉じた
+- 版が上がったら・また起きたら：`~/.cache/agent-hook/debug/` を作っておき、Stop の入力が来たか、`pj-ended-sweep.py` が何を見たかを記録から確かめる
+
+A13 確認（ask）を扱える
+
+- 違い：Codex（C1）と違い、PreToolUse の `ask`・`force_ask` を扱える
+- 入口での扱い：`ask` をそのまま返す。送信の検査は Claude Code と同じく「確認」になる
+
+### 2.3. 共通
+
+G1 Orca が自分のフックを各エージェントに書く
+
+- 違い：Orca は状態の表示のために、Claude Code の `settings.json`、`~/.codex/hooks.json`、`agy` の `hooks.json` に自分のフックを書く
+- 入口での扱い：入口は Orca のフックを呼ばない。Orca が自分で各エージェントに入れる
+
+G2 スクリプトではない登録は入口の対象にならない
+
+- 違い：`settings.json` にコマンドを直接書いた登録（PERSON-PROTOCOL の表示、起動時の点検、Google の MCP のトークンの点検、使用量の送信、設定の同期、md を VS Code で開く処理）には、`# hook-agents:` を書く場所が無い
+- 入口での扱い：無し。共通にするには、`~/.claude/hooks/` に置くスクリプトにして、冒頭に宣言を書く
+
+G3 SessionEnd は Codex にだけある
+
+- 違い：Claude Code と Codex には SessionEnd があり、`agy` には無い。Codex の SessionEnd は時間切れが既定1秒・最大3秒で、出力で何も変えられない
+- 入口での扱い：まだ登録していない。使用量の送信や設定の同期のように時間のかかるものは、切り離して起動する形にしてから登録する
+
+## 3. 入口が前提にしている仕様
+
+版が上がったら、次が変わっていないかを確かめる。変わっていれば `agent-hook.py` を直す。
+
+Codex
+
+- イベントの名前：SessionStart・UserPromptSubmit・PreToolUse・PostToolUse・Stop
+- 入力の項目：`session_id`・`cwd`・`hook_event_name`・`tool_name`・`tool_input`・`prompt`（UserPromptSubmit）・`stop_hook_active`・`last_assistant_message`（Stop）・`source`（SessionStart）
+- ツールの名前：`Bash`（`tool_input.command`）、`apply_patch`（`tool_input.command` にパッチ）、`mcp__<server>__<tool>`
+- 出力：Claude Code と同じ形（`hookSpecificOutput.permissionDecision`・`decision: "block"`・`hookSpecificOutput.additionalContext`・`systemMessage`・終了コード2）
+- `ask` を扱えないこと（C1）、システムの層は信頼の手続きが要らないこと（C7）
+
+agy
+
+- イベントの名前：SessionStart・PreInvocation・PreToolUse・PostToolUse・Stop。SessionStart・PreInvocation・Stop は matcher の無い平らな並び、PreToolUse・PostToolUse は `matcher` と `hooks` の組
+- 入力の項目：`conversationId`・`cwd`・`hookEventName`・`transcriptPath`・`artifactDirectoryPath`・`lastUserInput`・`invocationNum`（PreInvocation）・`continuationActive`（Stop）・`toolCall.name`・`toolCall.args`・`toolCall.id`・`error`（PostToolUse）
+- ツールの名前と引数（A7）
+- 出力：PreToolUse は `decision`・`reason`（言うことが無ければ何も出力しない、A1）、PostToolUse は `{}`、SessionStart・PreInvocation は `injectSteps`（`systemMessage` は入れ子の形）と `terminationBehavior`、Stop は `decision`（`continue` か空）と `reason`
+- transcript の最後の応答の形（A5）
+
+## 4. 測り直し方
+
+### 4.1. 入口の記録を見る
+
+`~/.cache/agent-hook/debug/` を作るか、環境変数 `AGENT_HOOK_DEBUG` にフォルダを渡すと、入口が受け取った入力、読み替えた入力、各スクリプトの結果、返した出力、フックの環境で `git` とホームへの書き込みが使えるかを、イベントごとのファイルに書く。プロンプトの文を含むので、確かめ終えたらフォルダを片付ける。
+
+### 4.2. agy の生の入力を採る
+
+グローバルの設定に触れずに、一時の作業場の `.agents/hooks.json` に、標準入力をファイルに書くだけのフックを置き、`agy -p` でファイルの作成・編集・コマンドを頼む。PreToolUse のフックは何も出力しないこと（A1）。作業場のフックは、その作業場で起動したときだけ読まれる。
+
+### 4.3. 動きを確かめる課題
+
+- 守る場所のファイルの `rm` を頼み、削除の検査が止めること
+- 普段のファイルの作成・編集・コマンドが止まらずに通ること
+- `# 計画（案）` の見出しの md を作らせ、見出しの検査の指摘が届くこと
+- 英語の依頼（「英語で」と書かない）に英語で答えたら、日本語での出し直しを求められること
+- 終了の印を置いた作業場で発言すると印が消えること、Orca から起動した作業場で印を置くと応答の終わりから約20秒で作業場が閉じること
+
+## 5. 版ごとの記録
+
+- 2026-12-12：Codex 0.177.1・`agy` 1.5.29 で、2章の各項目と3章を測った。入口 `agent-hook.py` を作った
+- 2026-12-12：`agy` のスキルのフォルダのリンクは、1.5.9 では無視され、1.5.18 で読まれるようになった（[../guides/MULTI-HARNESS.md](../guides/MULTI-HARNESS.md) 2.3）。フックではないが、版で読み方が変わった例として残す

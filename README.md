@@ -82,7 +82,7 @@ python3 ~/claude-toolkit/install.py
 
 `install.py` が `~/.claude/` へ配置し、`settings.json` に `statusLine` を追記する（既に設定済みなら壊さない）。POSIX では symlink、Windows では権限の都合でコピーになる。
 
-何を配置するかは `install.py` 冒頭の「配置するもの」が正本。`hooks/` の中身と登録のしかたは [hooks/README.md](hooks/README.md) が正本。
+何を配置するかは `install.py` 冒頭の「配置するもの」が正本。`hooks/` の中身と登録のしかたは [hooks/README.md](hooks/README.md) が正本。同じフックを Codex と `agy` でも動かすときに揃わない点と、エージェントの版が上がったら測り直す項目は [hooks/AGENT-GAPS.md](hooks/AGENT-GAPS.md)。
 
 配置後、Claude Codeが会話の文脈（「Wordにして」「PDFにして」等）から自動的にスキルを発見する。`instructions/` だけは置くだけでは読まれず、`~/.claude/CLAUDE.md` に `@instructions/<名前>` があって初めて効く。CLAUDE.md が無ければインストーラが @行を書いて作り、あれば足りない行を表示する。
 

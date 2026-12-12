@@ -272,15 +272,9 @@ MCP の送信を検査するには、同じコマンドを `"matcher": "mcp__.*_
 
 `agent-hook.py` は、Codex CLI と `agy` の各イベントで呼ばれ、`~/.claude/hooks/` のスクリプトのうち、そのエージェントを `# hook-agents:` に書き、そのイベントを `# hook-events:` に書いたものを順に呼ぶ。どのフックをどこで動かすかの正本は各スクリプトの冒頭の2行で、入口の側にもエージェントの設定にも一覧を持たない。スクリプトの側は Claude Code の入出力（`hook_event_name`・`cwd`・`tool_name`・`tool_input`、`permissionDecision`・`decision: "block"`・`additionalContext`・終了コード2）だけを知っていればよく、エージェントごとの違いは入口が読み替える。
 
-- Codex：入出力はほぼ Claude Code と同じで、ツール名もシェルは `Bash`、MCP は `mcp__<server>__<tool>`。違うのは2つ。PreToolUse の `ask` を扱えず、フックの失敗として記録したうえでツールを実行してしまうので、`deny` に読み替える（Codex は確認の画面を出せないので、送る・消すと決めたら人が自分で実行する）。ファイルの編集は `apply_patch` の1つのツールで来るので、パッチを読んでファイルごとの `Write`（追加）・`Edit`（更新）に分けて呼ぶ
-- `agy`：入力は camelCase で、ツール名と引数が違う。`run_command` の `CommandLine` を `Bash` の `command` に、`write_file` の `Path`・`Content` を `Write` の `file_path`・`content` に、`edit_file` の `Path`・`Target`・`Replacement` を `Edit` の `file_path`・`old_string`・`new_string` に読み替える（1.5.29 で実測）。`ask` は `agy` の `ask` にそのまま渡せる
-- `agy` には UserPromptSubmit に当たるイベントが無いので、各ターンの最初の PreInvocation（`invocationNum` が 0）を当て、`lastUserInput` を `prompt` にする。止めるときは `errorMessage` と `terminationBehavior: "terminate"` で返す
-- `agy` の PostToolUse は、ツールの結果を置き換える（`overwriteResult`）ことしかできず、意見を添える手段が無い。知らせたいことは会話ごとの小さなファイル（`artifactDirectoryPath/scratch/.agent-hook-pending.json`）に置き、次の PreInvocation でシステムメッセージとして渡す
-- `agy` の Stop には最後の応答の本文が来ないので、`agy` の transcript（`transcriptPath`）の最後の `PLANNER_RESPONSE` から取り出して `last_assistant_message` に入れる。止めるときは `decision: "continue"` で返す
-- エージェントの transcript はスクリプトに渡さない（`transcript_path` は空）。形が Claude Code と違い、スクリプトが読み違えるため
-- 子のスクリプトには `CLAUDE_PROJECT_DIR` をそのエージェントの `cwd` にして渡す。Claude Code の中から起動したエージェントが親の値を受け継ぎ、pj の印のフックが別の作業場を見ることを防ぐ
-- `agy` の PreToolUse で言うことが無いときは何も出力しない。`{}` を返すと `agy` は拒否として扱う（1.5.29 で実測）
-- どこで失敗しても、エージェントの動きは止めない。環境変数 `AGENT_HOOK_DEBUG` にフォルダを渡すと、受け取った入力と返した出力をそこに書く
+エージェントごとの違い（Codex は確認を扱えない、ファイルの編集が `apply_patch` で来る、`agy` は入力の形とツール名が違う、発言の時点のイベントが無い、ツールの後に意見を添えられない、何も言わないときに `{}` を返すと拒否になる、など）と、入口での扱い、入口が前提にしている各エージェントの仕様は [AGENT-GAPS.md](AGENT-GAPS.md) にまとめた。エージェントの版が上がったら、そこを測り直す。
+
+エージェントの transcript はスクリプトに渡さない。代わりに、依頼の文・書いたファイル・最後の応答を Claude Code の transcript と同じ形の控え（`~/.cache/agent-hook/transcripts/`）に書き足し、それを渡す。子のスクリプトには `CLAUDE_PROJECT_DIR` をそのエージェントの `cwd` にして渡す（Claude Code の中から起動したエージェントが親の値を受け継ぎ、pj の印のフックが別の作業場を見ることを防ぐ）。どこで失敗しても、エージェントの動きは止めない。
 
 `codex-guard.py` は以前の Codex の入口（PreToolUse だけ）で、`/etc/codex/hooks.json` を置き換えていない端末のために残す。中身は `agent-hook.py codex PreToolUse` を呼ぶだけになった。
 
@@ -310,11 +304,14 @@ osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"
 - 削除の検査が、Codex（`codex exec`）と `agy`（`agy -p`）の両方で守る場所の `rm` を止めた。止める理由の文はそのままエージェントに届いた
 - `agy` で `write_file` と `run_command` の通常の操作が止まらずに通った
 - 終了の印を消すフック（`pj-ended-reset.py`）が、Codex と `agy` の両方で、印のある作業場での発言のたびに印を消した
-- 終了の印で作業場を閉じるフック（`pj-ended-sweep.py`）が、Orca から起動した Codex の作業場で、応答の終わりに切り離して `wt-sweep.py` を起動し、約15秒後に端末を閉じて作業場を消した
+- 終了の印で作業場を閉じるフック（`pj-ended-sweep.py`）が、Orca から起動した Codex と `agy` の作業場で、応答の終わりに切り離して `wt-sweep.py` を起動し、約20秒後に端末を閉じて作業場を消した（`agy` の1回目だけ閉じなかった。AGENT-GAPS.md の A12）
+- 見出しの検査（`md-heading-convention.py`）の指摘が、Codex（`apply_patch` で作った md）と `agy` の両方に届いた
+- 言語の検査（`language-guard.py`）が、英語で答えた `agy` に日本語での出し直しを求め、`agy` が答え直した。Codex は模擬の入力で、「英語で」と頼んだ回を除くことも確かめた
+- 未コミットの知らせ（`uncommitted-repos-check.py`）が、Codex の応答の終わりに返された
 
 ### 限界
 
-検査の限界はそれぞれの検査と同じ。Codex のフックは文書の上でも「完全な強制境界ではなくガードレール」で、`WebSearch` のようなホスト側のツールは通らない。`agy` の MCP のツール名は読み替えていない（この環境では `agy` に MCP を持たせていない）。Codex の `apply_patch` の分け方は、パッチの `Add File`・`Update File` の行と `+`・`-` の行を読むだけで、行の位置は見ない。
+検査の限界はそれぞれの検査と同じ。Codex のフックは文書の上でも「完全な強制境界ではなくガードレール」。エージェントの機能の差で揃わない点は [AGENT-GAPS.md](AGENT-GAPS.md) の2章。
 
 ### 経緯
 

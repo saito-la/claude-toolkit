@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # hook-events: Stop  （settings.json に要る登録。drift-check が照合する。書式は hooks/README.md「登録」）
+# hook-agents: claude codex agy  （動かすエージェント。agent-hook.py が読む。書式は hooks/README.md「複数のエージェントでのフック」）
 """セッションが触れたリポジトリの未コミット・未 push を Stop で知らせる。止めない。
 
 cwd のリポジトリだけでなく、セッション中に Write・Edit したファイルの属するリポジトリをすべて見る（別プロジェクトへ

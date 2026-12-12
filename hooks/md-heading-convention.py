@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # hook-events: PostToolUse[Write|Edit]  （settings.json に要る登録。drift-check が照合する。書式は hooks/README.md「登録」）
+# hook-agents: claude codex agy  （動かすエージェント。agent-hook.py が読む。書式は hooks/README.md「複数のエージェントでのフック」）
 """PostToolUse hook: enforce living-doc heading convention on .md files.
 
 Reads the hook payload (JSON on stdin), and if the written/edited file is a
