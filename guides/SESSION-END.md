@@ -11,7 +11,7 @@
 > ポリシー詳細: `~/.claude/conventions/session-end-auto-file-move.md`
 
 - セッション中に `~/Desktop/` または `~/Downloads/` 内のファイルを**参照した場合のみ**実行（参照なければスキップ）
-- 参照したファイルを**確認なし**で `<作業プロジェクト>/attachments/YYYYMMDD/` に `mv`。作業プロジェクトは本体（`~/Projects/…` の clone）の中で、worktree（Orca の作業場など）の中には置かない。worktree の中の git 管理外のファイルは統合されず、作業場を消すと一緒に消える。本体の位置は `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/$(git rev-parse --show-prefix)` で求める。同名のファイルがあれば中身を比べ、違えば別名にして上書きしない
+- 参照したファイルを**確認なし**で `<作業プロジェクト>/attachments/YYYYMMDD/` に `mv`。作業プロジェクトは本体（作業場の元になった clone）の中で、worktree（Orca の作業場など）の中には置かない。worktree の中の git 管理外のファイルは統合されず、作業場を消すと一緒に消える。本体の位置は `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/$(git rev-parse --show-prefix)` で求める。同名のファイルがあれば中身を比べ、違えば別名にして上書きしない
 - 移動後、移動元の親フォルダが空になった場合は削除（`~/Desktop/` と `~/Downloads/` 本体は削除しない）
 - 移動したファイル一覧を作業ログ（Step 2）に記録する
 - 生ファイル（HEIC等）は `.gitignore` 対象なのでgit管理外でよい

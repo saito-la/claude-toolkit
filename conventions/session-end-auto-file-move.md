@@ -25,7 +25,7 @@
 
 `<作業プロジェクト>/attachments/YYYYMMDD/<ファイル名>`
 
-作業プロジェクトは本体（`~/Projects/…` の clone）の中を指す。セッションが worktree（Orca の作業場など）で動いていても、worktree の中には置かない。`attachments/` は git 管理外なので統合されず、作業場を消すと一緒に消える（2026-12-08 に、Orca の作業場に残った `attachments/` を見つけた）。本体の位置は `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/$(git rev-parse --show-prefix)` で求める。同名のファイルがあれば中身を比べ、違えば別名にして上書きしない。
+作業プロジェクトは本体（作業場の元になった clone）の中を指す。セッションが worktree（Orca の作業場など）で動いていても、worktree の中には置かない。`attachments/` は git 管理外なので統合されず、作業場を消すと一緒に消える（2026-12-08 に、Orca の作業場に残った `attachments/` を見つけた）。本体の位置は `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/$(git rev-parse --show-prefix)` で求める。同名のファイルがあれば中身を比べ、違えば別名にして上書きしない。
 
 複数プロジェクトにまたがるセッションの場合、参照箇所が主として属するプロジェクトを移動先とする。
 
