@@ -87,6 +87,16 @@ class Harness(unittest.TestCase):
         self.assertEqual(self.cfg.read_text().strip(), "# keep")
         self.assertFalse(self.m.obj(files[2])["mcpServers"])
 
+    def test_empty_agy_mcp_config(self):
+        # agyの初回起動が残す0バイトのmcp_config.jsonで止まらない。
+        path = self.home / ".gemini/config/mcp_config.json"
+        path.write_text("")
+        self.assertEqual(self.m.obj(path), {})
+        self.assertEqual(self.invoke("--apply"), 1)
+        self.assertEqual(self.invoke("--apply", "--verified", "codex"), 1)
+        self.assertEqual(self.invoke("--apply", "--verified", "agy"), 0)
+        self.assertIn("demo", self.m.obj(path)["mcpServers"])
+
     def test_conflicts(self):
         extra = self.home / ".local/share/orca/codex-accounts/demo/home"
         extra.mkdir(parents=True)

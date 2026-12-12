@@ -26,7 +26,9 @@ def read(path):
 
 
 def obj(path):
-    return json.loads(read(path)) if path.exists() else {}
+    # agyは初回起動で0バイトのmcp_config.jsonを作るので、空のファイルは無いものと同じに扱う。
+    text = read(path)
+    return json.loads(text) if text.strip() else {}
 
 
 def digest(value):
