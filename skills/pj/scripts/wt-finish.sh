@@ -5,13 +5,13 @@
 #   bash wt-finish.sh              # 統合して push、worktree を削除
 #   bash wt-finish.sh --dry-run    # 何が起きるかだけ表示する（変更しない）
 #   bash wt-finish.sh --keep       # 統合と push はするが worktree を残す。会話の途中で統合するときはこれ
-#                                  # （--keep が無いと、Orca の作業場には終了の印が付き、後で閉じられる）
+#                                  # （--keep が無いと、Orca の作業場には終了の印が付き、この応答の後に閉じられる）
 #
 # 流れ:
 #   1. 未コミットが無いことを確認（あれば中断。何をコミットするかは人が決める）
 #   2. origin から既定ブランチを取得し、その上に rebase
 #   3. 既定ブランチへ早送りマージして push
-#   4. worktree とブランチを削除（--keep なら残す）。Orca の作業場は終了の印を置き、wt-sweep.py が後で閉じる
+#   4. worktree とブランチを削除（--keep なら残す）。Orca の作業場は終了の印を置き、この応答の後に閉じる
 #      （下の「4. 片付け」）
 #
 # 途中で失敗したら、その場で止めて何が起きたかを表示する。中断しても worktree は
@@ -155,10 +155,9 @@ if ! (( dry_run )); then
 fi
 
 # 4. 片付け。統合が済んでいるので worktree を消しても成果は失われない。
-#    Orca の作業場はここでは消さない。呼んだ claude がその端末の中に居るので、その場で消すと自分も止まる。
-#    以前は裏で「Orca がエージェントを done と報告したまま2分たったら閉じる」片付けを起動していたが、会話の途中に
-#    統合が走った回で、続いていた会話の作業場まで閉じた（2026-12-08）。時間や待機の検出では閉じず、
-#    終了の印（git-dir の pj-ended）を置き、ほかのセッションの wt-sweep.py が後で閉じる。
+#    Orca の作業場はここでは消さない。呼んだ claude がその端末の中に居るので、その場で消すと応答の途中で止まる。
+#    終了の印（git-dir の pj-ended）を置き、この応答を終えたときに Stop フック（hooks/pj-ended-sweep.py）が閉じる。
+#    時間や待機の検出では閉じない（理由は pj の README「4. Orca で開く」）。
 #    Windows の pj の worktree は使用中のフォルダを消せないので、claude が終わってから裏で消す（wt-cleanup-later.sh）。
 orca_ws=0
 [[ "$WT_DIR" == "$HOME/orca/workspaces/"* ]] && orca_ws=1
@@ -181,8 +180,8 @@ elif (( orca_ws )); then
     printf '  [dry-run] 終了の印（%s/pj-ended）を置く\n' "$(git rev-parse --absolute-git-dir)"
   else
     : > "$(git rev-parse --absolute-git-dir)/pj-ended"
-    say "この作業場は、最後の返答から10分以上たってから、次に誰かが統合するか pj で開くときに閉じて消す"
-    say "（続けるなら、このまま何か打てば終了の印が外れる）"
+    say "この作業場は、この応答を終えた直後に閉じて消す（Claude Code の Stop フック。無ければ、次に誰かが統合するか pj で開くとき）"
+    say "（続けるなら、閉じる前に何か打てば終了の印が外れる）"
   fi
 elif (( PJ_WIN )); then
   say ""
@@ -229,7 +228,7 @@ else
   say "完了。このウィンドウの cwd は消えたディレクトリを指しているので、閉じるか cd で移動する"
 fi
 
-# 終了の印のある、ほかの作業場を閉じる（自分は外す。自分の端末を閉じると最後の返答と競合する）
+# 終了の印のある、ほかの作業場で閉じ損ねたものを拾う（自分は外す。自分の作業場は応答の後に Stop フックが閉じる）
 if ! (( dry_run )); then
   python3 "$(dirname "${BASH_SOURCE[0]}")/wt-sweep.py" --exclude "$WT_DIR" 2>/dev/null \
     | while IFS=$'\t' read -r k p _; do [[ "$k" == 閉じた ]] && say "  終了済みの作業場を閉じた: ${p/#$HOME/~}"; done || true

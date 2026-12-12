@@ -845,32 +845,39 @@ def ensure_person_protocol_hook(dry: bool, quiet: bool):
     log("✅ settings.json の SessionStart に人物情報のプロトコルの読み込みを登録しました", quiet)
 
 
-PJ_ENDED_CMD = 'f="$HOME/.claude/hooks/pj-ended-reset.py"; [ -f "$f" ] || exit 0; python3 "$f"'
+PJ_ENDED_HOOKS = (("UserPromptSubmit", "pj-ended-reset.py"), ("Stop", "pj-ended-sweep.py"))
 
 
 def ensure_pj_ended_hook(dry: bool, quiet: bool):
-    """終了の印を消すフック（hooks/pj-ended-reset.py）を settings.json の UserPromptSubmit に登録する。
+    """終了の印のフック2つを settings.json に登録する（hooks/README.md「pj の終了の印」）。
 
-    pj の wt-finish.sh は、終了の手順で統合した Orca の作業場に終了の印を置き、wt-sweep.py が後で閉じる。
-    終了の後に会話を続けたときに印を消すのがこのフックで、登録が無いと、続けている会話の作業場まで
-    閉じられ得る（skills/pj/README.md「4. Orca で開く」）。既に登録があれば触らない。
+    pj の wt-finish.sh は、終了の手順で統合した Orca の作業場に終了の印を置く。応答の終わり（Stop）に
+    pj-ended-sweep.py がその作業場を閉じ、終了の後に会話を続けたら（UserPromptSubmit）pj-ended-reset.py が
+    印を消す。後者の登録が無いと、続けている会話の作業場まで閉じられ得る（skills/pj/README.md
+    「4. Orca で開く」）。既に登録があるイベントには触らない。
     """
     path = CLAUDE / "settings.json"
     try:
         settings = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         settings = {}
-    groups = settings.setdefault("hooks", {}).setdefault("UserPromptSubmit", [])
-    if any("pj-ended-reset.py" in str(h.get("command", ""))
-           for g in groups if isinstance(g, dict)
-           for h in g.get("hooks", []) if isinstance(h, dict)):
+    added = []
+    for event, script in PJ_ENDED_HOOKS:
+        groups = settings.setdefault("hooks", {}).setdefault(event, [])
+        if any(script in str(h.get("command", ""))
+               for g in groups if isinstance(g, dict)
+               for h in g.get("hooks", []) if isinstance(h, dict)):
+            continue
+        cmd = f'f="$HOME/.claude/hooks/{script}"; [ -f "$f" ] || exit 0; python3 "$f"'
+        groups.append({"hooks": [{"type": "command", "command": cmd}]})
+        added.append(event)
+    if not added:
         return
-    groups.append({"hooks": [{"type": "command", "command": PJ_ENDED_CMD}]})
     if dry:
-        log("（dry-run）settings.json の UserPromptSubmit に終了の印の取り消しを登録します", quiet)
+        log(f"（dry-run）settings.json の {'・'.join(added)} に終了の印のフックを登録します", quiet)
         return
     path.write_text(json.dumps(settings, indent=2, ensure_ascii=False), encoding="utf-8")
-    log("✅ settings.json の UserPromptSubmit に終了の印の取り消しを登録しました", quiet)
+    log(f"✅ settings.json の {'・'.join(added)} に終了の印のフックを登録しました", quiet)
 
 
 def ensure_claude_md(inst, dry: bool):

@@ -1,7 +1,7 @@
 # hooks
 
 作成日：2026-09-28
-改訂日：2026-12-04
+改訂日：2026-12-12
 
 Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。Google Chat への完了通知、Markdown 見出しの規約検査、相手に届く送信の検査、削除の検査、応答の言語の検査、AI 用 Chrome の残りタブの検査と、これらの検査を Codex CLI でも効かせる仲介を収める。
 
@@ -23,6 +23,7 @@ Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。
 - 削除の検査：`install.py` は登録しない。ユーザーの `settings.json` に自分で足す（下の「削除の検査」）
 - 応答の言語の検査：`install.py` は登録しない。ユーザーの `settings.json` に自分で足す（下の「応答の言語の検査」）
 - 残りタブの検査：`install.py` は登録しない。ユーザーの `settings.json` に自分で足す（下の「AI 用 Chrome の残りタブの検査」）
+- pj の終了の印：`install.py` が `Stop` と `UserPromptSubmit` に登録する（下の「pj の終了の印」）
 - Codex CLI での検査：`install.py` は登録しない。`/etc/codex/hooks.json` に管理者権限で置く（下の「Codex CLI での検査」）
 
 ## Google Chat への完了通知
@@ -314,15 +315,18 @@ osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"
 ]
 ```
 
-## 終了の印の取り消し
+## pj の終了の印
 
-`pj-ended-reset.py` は、終了を宣言した Orca の作業場で人がまた発言したら、終了の印を消す。UserPromptSubmit で呼ぶ。
+`skills/pj/scripts/wt-finish.sh` は、終了の手順で統合した Orca の作業場の git-dir に印 `pj-ended` を置く。印を扱うフックが2つあり、`install.py` が両方を登録する。仕組みと理由は `skills/pj/README.md`「4. Orca で開く」。
 
-- `wt-finish.sh`（`skills/pj/scripts/`）は、終了の手順で統合した worktree の git-dir に印 `pj-ended` を置き、`wt-sweep.py` は印のある作業場だけを閉じて消す（`skills/pj/README.md`「4. Orca で開く」）
-- 終了の後に会話が続けば、その作業場はもう終わっていない。印を消し、Orca のボードの状態を「進行中」に戻す。発言の中身からは何も推測しない
-- 印の有無は git の1回の呼び出しで見る。印が無ければ何もしない。Orca への書き込みは待たずに切り離し、どこで失敗しても発言は止めない
+- `pj-ended-sweep.py`（Stop）：応答の終わりに印があれば、`wt-sweep.py --only` をその作業場に対して端末から切り離して起動する。`wt-sweep.py` は少し待ってから印と未コミット等を確かめ直し、作業場を閉じて消す
+- `pj-ended-reset.py`（UserPromptSubmit）：終了の後に人がまた発言したら、その作業場はもう終わっていないので、印を消し、Orca のボードの状態を「進行中」に戻す。発言の中身からは何も推測しない
+- どちらも印の有無を git の1回の呼び出しで見て、無ければ何もしない。後の処理は待たずに切り離し、どこで失敗しても応答と発言は止めない
 
 ```json
+"Stop": [
+  { "hooks": [ { "type": "command", "command": "f=\"$HOME/.claude/hooks/pj-ended-sweep.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\"" } ] }
+],
 "UserPromptSubmit": [
   { "hooks": [ { "type": "command", "command": "f=\"$HOME/.claude/hooks/pj-ended-reset.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\"" } ] }
 ]

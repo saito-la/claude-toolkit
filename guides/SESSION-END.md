@@ -101,7 +101,7 @@
 cwd が `.claude/worktrees/<名前>/` 配下（pj が本体の埋まっているときに作ったもの）か、`~/orca/workspaces/<リポジトリ>/<名前>/` 配下（Orca の作業場）のとき、次の Step を上書きする。設計は `~/.claude/skills/pj/SKILL.md`「worktree」。
 
 - Step 2（作業ログ）：`docs/work-logs/YYYYMMDD-work-log-<名前>.md` に書く。並行して走る別セッションが同じ日付のログを書くため、同名だと統合時に必ず衝突する。冒頭に「この worktree で何をしたか」を1行書き、同日の他セッションのログとは独立して読めるようにする
-- Step 5（git commit & push）：commit までは通常どおり。push は自分で打たず、次を実行する。rebase と push を行い、pj の worktree はブランチと一緒に片付ける（Orca の作業場は残す。下記）。git 管理外の原本が worktree に残っていれば名前を出すので、本体の同じ位置へ移す。未コミットが残っていれば中断するので、先に commit を済ませる。衝突したら worktree の中で解決して再実行する（`--dry-run` で何が起きるか先に見られる）
+- Step 5（git commit & push）：commit までは通常どおり。push は自分で打たず、次を実行する。rebase と push を行い、pj の worktree はブランチと一緒に片付ける（Orca の作業場は応答の後に閉じる。下記）。git 管理外の原本が worktree に残っていれば名前を出すので、本体の同じ位置へ移す。未コミットが残っていれば中断するので、先に commit を済ませる。衝突したら worktree の中で解決して再実行する（`--dry-run` で何が起きるか先に見られる）
 
   ```bash
   bash ~/.claude/skills/pj/scripts/wt-finish.sh
@@ -109,4 +109,4 @@ cwd が `.claude/worktrees/<名前>/` 配下（pj が本体の埋まっている
 
 - 他の Step は通常どおり
 
-Orca の作業場は、`wt-finish.sh` が終了の印を置き、最後の返答から10分以上たってから、次に誰かが統合するか pj で開くときに閉じて消える。Step 6 まで済ませたら、何もしなくてよいこと、続けるならそのまま何か打てば印が外れることを伝える（設計は `~/.claude/skills/pj/README.md`「4. Orca で開く」）。Mac の pj の worktree はその場で消えるので、そのウィンドウは閉じてよい。Windows の pj の worktree は、その claude が終わった後に裏で消える（同 README「9. Windows」）。それ以外では claude を終えてよいことを伝える
+Orca の作業場は、`wt-finish.sh` が終了の印を置き、その応答を終えた直後に Stop のフックが閉じて消す（設計は `~/.claude/skills/pj/README.md`「4. Orca で開く」）。Step 6 まで済ませたら、何もしなくてよいことと、続けるならすぐに何か打てば閉じないことを伝える。Mac の pj の worktree はその場で消えるので、そのウィンドウは閉じてよい。Windows の pj の worktree は、その claude が終わった後に裏で消える（同 README「9. Windows」）。それ以外では claude を終えてよいことを伝える

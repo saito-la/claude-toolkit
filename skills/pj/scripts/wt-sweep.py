@@ -2,6 +2,7 @@
 """wt-sweep.py — 終了を宣言して統合した Orca の作業場を閉じて消す。
 
     python3 wt-sweep.py [--exclude <作業場のパス>] [--dry-run]
+    python3 wt-sweep.py --only <作業場のパス> [--wait <秒>]    # Stop フック（hooks/pj-ended-sweep.py）から
 
 対象は、終了の手順の wt-finish.sh が印（その worktree の git-dir の中の `pj-ended`）を付けた作業場だけ。
 印は「齋藤が終了を宣言し、統合が済み、その後に齋藤の発言が無い」ことを表す。終了の後に齋藤が何か
@@ -9,15 +10,18 @@
 時間や待機の検出を閉じる合図にはしない（2026-12-08、待機の検出で閉じる片付けが、続いていた会話の作業場まで
 閉じた）。次の確かめは、印のある作業場を誤って消さないための歯止めとしてだけ使う。
 
-- 最後の動きから GRACE_MIN 分たっている（最後の返答を読む間）
+- 最後の動きから GRACE_MIN 分たっている（ほかの作業場を見るときだけ。--only では見ない）
 - Orca が報告するエージェントが、作業中・許可待ち・入力待ちでない
 - 未コミットの変更が無く、origin/<既定ブランチ> に無いコミットが無い
 - git 管理外の原本が無い（pj-platform.sh の pj_ignored_originals。キャッシュやビルドの出力は数えない）
 
 閉じ方は Orca の端末を閉じてから `orca worktree rm --delete-branch`（--force は使わない。Orca が未コミット等を
-確かめ直す）。今のセッションの作業場は --exclude で外す（自分の端末を閉じると、最後の返答と競合する）。
-そのため、ある作業場は「次に誰かが wt-finish.sh か pj で開く」ときに閉じる。呼ぶのは wt-finish.sh の最後と
-pj-orca.sh の起動時。常駐は置かない。記録は ~/.cache/pj/wt-cleanup.log。
+確かめ直す）。ふつうは、終了の手順を終えたセッションの応答の終わりに、Stop フックが --only で切り離して呼び、
+その作業場を閉じる。自分の端末を閉じるとそのセッションも止まるが、呼ぶのは応答を終えた後で、このプロセスは
+端末から切り離されているので、閉じた後も動き続ける。--only の判断は残す理由も含めて記録に残す。
+引数なしの呼び出しは、それが閉じ損ねたものの拾い直しで、wt-finish.sh の最後（自分の作業場は --exclude で外す。
+応答の途中に自分の端末を閉じないため）と pj-orca.sh の起動時に呼ばれる。常駐は置かない。
+記録は ~/.cache/pj/wt-cleanup.log。
 """
 import argparse
 import json
@@ -103,8 +107,13 @@ def blocker(path, fetched):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exclude", action="append", default=[])
+    ap.add_argument("--only", help="この作業場だけを見る。最後の動きからの時間は見ない（Stop フックから）")
+    ap.add_argument("--wait", type=float, default=0, help="見る前に待つ秒数")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
+    if a.wait > 0:
+        time.sleep(a.wait)
+    only = os.path.realpath(a.only) if a.only else None
     orca = find_orca()
     if not orca:
         return
@@ -118,19 +127,27 @@ def main():
     fetched = set()
     for w in ws:
         path = w.get("path") or ""
+        if only and os.path.realpath(path) != only:
+            continue
         if (w.get("hostId") != "local" or w.get("isMainWorktree") or w.get("workspaceKind") != "git"
                 or not path.startswith(str(WS_ROOT) + os.sep) or os.path.realpath(path) in excl
-                or not os.path.isdir(path) or not marked(path)):
+                or not os.path.isdir(path)):
+            continue
+        if not marked(path):
+            if only:  # 待つ間に人が発言して印が外れた
+                note(path, "終了の印が外れたので残す")
             continue
         idle_min = (now - (w.get("lastActivityAt") or now)) / 60000
         why = None
-        if idle_min < GRACE_MIN:
+        if not only and idle_min < GRACE_MIN:
             why = f"最後の動きから {idle_min:.0f} 分"
         elif any(x.get("state") in BUSY for x in w.get("agents") or []):
             why = "エージェントが作業中か返事待ち"
         else:
             why = blocker(path, fetched)
         if why:
+            if only:
+                note(path, f"終了済みの作業場を残す（{why}）")
             print(f"残す\t{path}\t{why}")
             continue
         if a.dry_run:

@@ -19,10 +19,13 @@ from pathlib import Path
 
 
 def main():
-    try:
-        cwd = json.load(sys.stdin).get("cwd") or os.getcwd()
-    except Exception:
-        cwd = os.getcwd()
+    # セッションを始めたフォルダ。stdin の cwd は、Bash で別の作業フォルダへ移った後はそちらを指す
+    cwd = os.environ.get("CLAUDE_PROJECT_DIR")
+    if not cwd:
+        try:
+            cwd = json.load(sys.stdin).get("cwd") or os.getcwd()
+        except Exception:
+            cwd = os.getcwd()
     try:
         gd = subprocess.run(["git", "-C", cwd, "rev-parse", "--absolute-git-dir", "--show-toplevel"],
                             capture_output=True, text=True, timeout=5).stdout.split("\n")
