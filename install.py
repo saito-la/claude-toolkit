@@ -67,6 +67,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -958,6 +959,17 @@ def ensure_claude_md(inst, dry: bool):
         return
 
     body = path.read_text(encoding="utf-8", errors="replace")
+    # 配布元で消えた断片（2026-12-12 に documents.md を guides/DOCUMENTS.md へ移した等）の @行は、
+    # 実体が無く黙って読まれないだけなので外す。実体のある行（各自の断片を含む）には触れない
+    stale = [l for l in body.splitlines()
+             if re.match(r"^@instructions/[^\s]+\.md$", l.strip()) and not (CLAUDE / l.strip()[1:]).exists()]
+    if stale:
+        if dry:
+            print(f"（dry-run）~/.claude/CLAUDE.md から実体の無い @行 {len(stale)} 件を外します")
+        else:
+            body = "\n".join(l for l in body.splitlines() if l not in stale) + "\n"
+            path.write_text(body, encoding="utf-8")
+            print(f"✅ ~/.claude/CLAUDE.md から実体の無い @行を外しました: {'、'.join(x.strip() for x in stale)}")
     missing = [line for line in want if line not in body]
     if not missing:
         return

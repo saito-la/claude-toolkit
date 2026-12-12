@@ -5,9 +5,11 @@
 ```markdown
 @instructions/language.md
 @instructions/tools.md
-@instructions/documents.md
 @instructions/principles.md
+@instructions/scenes.md
 ```
+
+ここの断片は、毎回効かせる規則だけを持つ「核」である。場面ごとの規則は `guides/` と `conventions/` に置き、`scenes.md` の索引から読ませる。核は Codex CLI と Antigravity CLI（`agy`）にも同じものを読ませるので（`guides/MULTI-HARNESS.md` の段階3）、断片を足すときは、作業の種類が分かる前から効いていなければならない規則かを先に考える。場面ごとの規則なら索引に1行足して `guides/` か `conventions/` に置く。
 
 ## 断片に相対 @import を書かない
 
