@@ -18,7 +18,7 @@
  * 既定は dry-run。
  */
 import { readFileSync, writeFileSync, existsSync } from 'fs';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { instance, expandHome, PROJECTS } from './lib/instance.mjs';
@@ -46,7 +46,6 @@ for (const it of items) {
   it.abs = join(PROJECTS, it.path);
   if (!existsSync(it.abs)) { it.skip = 'ファイルが無い'; continue; }
   it.repo = tryGit(dirname(it.abs), 'rev-parse', '--show-toplevel');
-  it.tracked = it.repo && tryGit(it.repo, 'ls-files', '--error-unmatch', it.abs) !== null;
 }
 
 // 1. 追随
@@ -78,8 +77,19 @@ const byFile = new Map();
 for (const it of items) {
   if (it.skip) continue;
   if (blocked.has(it.repo)) { it.skip = 'リポジトリが追随できない'; continue; }
-  // 台帳そのものに未コミットの変更があれば、別のセッションが書いている途中かもしれないので触らない
-  if (it.tracked && tryGit(it.repo, 'diff', '--name-only', '--', it.abs)) { it.skip = '台帳に未コミットの変更がある（別のセッションが編集中の可能性）'; continue; }
+  // 追随後の追跡状態で判定する。追跡開始後に除外されたファイルも書き換えない。
+  const tracked = it.repo && tryGit(it.repo, 'ls-files', '--', it.abs);
+  if (it.repo && tracked === null) { it.skip = '台帳の追跡状態を確認できない'; continue; }
+  it.tracked = Boolean(tracked);
+  if (it.tracked) {
+    const paths = [it.abs, join(dirname(it.abs), 'action-items-archive.md')];
+    const { status } = spawnSync('git', ['check-ignore', '--no-index', '--', ...paths], { cwd: it.repo, stdio: 'ignore' });
+    if (status !== 1) { it.skip = status === 0 ? '台帳か退避先がGitの除外対象' : 'Gitの除外判定に失敗'; continue; }
+    if (tryGit(it.repo, 'status', '--porcelain', '--', ...paths) !== '') {
+      it.skip = '台帳か退避先に未コミットの変更があるか、状態を確認できない';
+      continue;
+    }
+  }
   // 同じファイルの2件目以降は、1件目で書き換えた行の上に重ねる（読み直すと先の書き換えが消える）
   // 改行は元のまま書き戻す（Windows の clone は core.autocrlf で CRLF）
   if (!byFile.has(it.abs)) { const t = readFileSync(it.abs, 'utf8'); byFile.set(it.abs, { eol: t.includes('\r\n') ? '\r\n' : '\n', lines: t.split(/\r?\n/), items: [] }); }
