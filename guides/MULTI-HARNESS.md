@@ -52,7 +52,7 @@ Claude Code
 - `settings.json` の `"pluginConfigs": {"cc-plugin-agents-md@builtin": {"options": {"instructionFiles": "claude-md-and-agents-md"}}}` で両方を読む。`/config` の Project instructions に当たる
 - サブフォルダの指示は、そのフォルダのファイルに触れた時点で読み込まれる
 - 利用者のグローバルの指示（`~/.claude/CLAUDE.md`）は、上の「`CLAUDE.md` が1つでもあると」に数えない。`~/.claude` を設定の置き場にして起動すると、`CLAUDE.md` の無いプロジェクトの `AGENTS.md` は既定のままで読まれる
-- 例外は、設定の置き場を `CLAUDE_CONFIG_DIR` で別のフォルダにし、そこのグローバルの指示が `@~/.claude/CLAUDE.md` を import している場合（Orca のアカウントごとのプロファイルがこの形）。この形では、プロジェクトに `CLAUDE.md` が無くても、既定のままでは `AGENTS.md` がホームの中でも外でも読まれない。両方を読む設定を入れると読まれる。どの条件が効いているかまでは切り分けていない
+- 例外は、設定の置き場を `CLAUDE_CONFIG_DIR` で別のフォルダにし、そこのグローバルの指示が `@~/.claude/CLAUDE.md` を import している場合（Orca のアカウントごとのプロファイルがこの形）。この形では、プロジェクトに `CLAUDE.md` が無くても、既定のままでは `AGENTS.md` がホームの中でも外でも読まれない。両方を読む設定を入れると読まれる。どの条件が効いているかまでは切り分けていない。Orca のプロファイルの仕組みは claude-toolkit の `tools/orca/accounts.md`
 - 2.1.332 で、合言葉を書いたファイルを置いて `claude -p` に答えさせて確かめた（Orca のプロファイルの形は 2026-12-12、各条件2回）
 
 Codex CLI
