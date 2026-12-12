@@ -297,7 +297,7 @@ osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"
 
 ### 確かめ方
 
-置いたあと、`python3 ~/.claude/hooks/agent-hook-selftest.py` で入口の自己点検を回す（Codex と `agy` の形の入力を15の組で流し、期待どおりの出力が返るかを見る。相手に届く操作や削除は起きない）。続けて、各エージェントに守る場所のファイルの `rm` を頼み、止まることを見る。`AGENT_HOOK_DEBUG` を付けて起動すると、どのスクリプトが呼ばれ、何を返したかが残る。
+置いたあと、`python3 ~/.claude/hooks/agent-hook-selftest.py` で入口の自己点検を回す（Codex と `agy` の形の入力を17の組で流し、期待どおりの出力が返るかを見る。相手に届く操作や削除は起きない）。続けて、各エージェントに守る場所のファイルの `rm` を頼み、止まることを見る。`AGENT_HOOK_DEBUG` を付けて起動すると、どのスクリプトが呼ばれ、何を返したかが残る。
 
 2026-12-12、musashi2 の Codex 0.177.1 と `agy` 1.5.29 で確かめたこと：
 

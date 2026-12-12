@@ -17,7 +17,8 @@
 - Codex は入出力がほぼ Claude Code と同じ。違いは、PreToolUse の ask を扱えない（deny に読み替える）ことと、
   ファイルの編集が apply_patch の1つのツールで来ること（パッチを読み、ファイルごとの Write・Edit に分ける）
 - agy は入力が camelCase で、ツール名と引数が違う（run_command の CommandLine、write_file の Path・Content、
-  edit_file の Path・Target・Replacement）。UserPromptSubmit に当たるイベントは無いので、各ターンの最初の
+  edit_file の Path・Target・Replacement、MCP は call_mcp_tool の ServerName・ToolName・Arguments を
+  mcp__<server>__<tool> に）。UserPromptSubmit に当たるイベントは無いので、各ターンの最初の
   PreInvocation（invocationNum が 0）を当てる。PostToolUse は結果に意見を添える手段が無いので、知らせたい
   ことを会話ごとの小さなファイルに置き、次の PreInvocation でシステムメッセージとして渡す
 - エージェントの transcript はスクリプトに渡さない（形が Claude Code と違い、読み違えるため）。代わりに、依頼の文・
@@ -175,7 +176,12 @@ def normalize(agent, event, data):
     if event in ("PreToolUse", "PostToolUse"):
         tc = data.get("toolCall") or {}
         name, args = tc.get("name") or "", tc.get("args") or {}
-        cname, conv = AGY_TOOLS.get(name, (name, lambda a: a))
+        if name == "call_mcp_tool":
+            # agy は MCP のツールを1つのツール call_mcp_tool（ServerName・ToolName・Arguments）で呼ぶ（1.5.29 で実測）
+            cname = "mcp__%s__%s" % (args.get("ServerName", ""), args.get("ToolName", ""))
+            conv = lambda a: a.get("Arguments") or {}
+        else:
+            cname, conv = AGY_TOOLS.get(name, (name, lambda a: a))
         p = dict(base, hook_event_name=event, tool_name=cname, tool_input=conv(args),
                  tool_use_id=tc.get("id"))
         if event == "PostToolUse":

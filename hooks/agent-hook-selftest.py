@@ -75,6 +75,13 @@ def main():
          lambda o: o is None),
         ("agy 送信の検査が確認を求める", lambda: call("agy", "PreToolUse", ag("PreToolUse", **run("node x.mjs --sendUpdates=all")), env),
          lambda o: bool(o) and o.get("decision") == "ask"),
+        ("agy MCP の予約送信に送信の検査が確認を求める", lambda: call("agy", "PreToolUse", ag("PreToolUse", toolCall={
+            "name": "call_mcp_tool", "args": {"ServerName": "gmail-private", "ToolName": "schedule_draft",
+                                              "Arguments": {"draft_id": "selftest"}}, "id": "t3"}), env),
+         lambda o: bool(o) and o.get("decision") == "ask" and "schedule_draft" in (o.get("reason") or "")),
+        ("agy MCP の読むだけのツールは何も出力しない", lambda: call("agy", "PreToolUse", ag("PreToolUse", toolCall={
+            "name": "call_mcp_tool", "args": {"ServerName": "gcal-utokyo", "ToolName": "list_calendars", "Arguments": {}},
+            "id": "t4"}), env), lambda o: o is None),
         ("agy 見出しの検査の指摘を置く", lambda: call("agy", "PostToolUse", ag("PostToolUse", toolCall={
             "name": "write_file", "args": {"Path": str(md), "Content": "# 計画（案）\n"}, "id": "t2"}), env),
          lambda o: o == {}),

@@ -138,7 +138,7 @@ A7 ツールの名前と引数が違う
 
 - 違い：シェルは `run_command`（`CommandLine`）、新しいファイルは `write_file`（`Path`・`Content`・`Overwrite`）、編集は `edit_file`（`Path`・`Target`・`Replacement`）。入力のキーは camelCase
 - 入口での扱い：それぞれ `Bash`（`command`）、`Write`（`file_path`・`content`）、`Edit`（`file_path`・`old_string`・`new_string`）に読み替える。ほかのツールは名前も引数もそのまま渡す（宣言の matcher に当たらないので呼ばれない）
-- 影響：`agy` の MCP のツールの名前の形はまだ測っていない。MCP を持たせるときに測り、`mcp__<server>__<tool>` へ読み替える。それまで、MCP のツールに掛ける検査（メールの下書きの検査2本、送信の検査の予約送信）は `agy` では動かない
+- MCP：`agy` は MCP のツールを1つのツール `call_mcp_tool`（`ServerName`・`ToolName`・`Arguments`）で呼ぶ（1.5.29、12/12 に予定表の一覧を呼ばせて測った）。入口で `mcp__<ServerName>__<ToolName>` と `Arguments` に読み替える。メールの下書きの検査2本と、送信の検査の予約送信が `agy` でも効く（模擬の入力と自己点検で確かめた）
 - 版が上がったら：4.2 の方法で、シェル・作成・編集のツールの名前と引数を採り直す
 
 A8 出力の形を厳しく読む
@@ -171,6 +171,12 @@ A13 確認（ask）を扱える
 
 - 違い：Codex（C1）と違い、PreToolUse の `ask`・`force_ask` を扱える
 - 入口での扱い：`ask` をそのまま返す。送信の検査は Claude Code と同じく「確認」になる
+
+A14 `-p` では MCP のツールを使えない
+
+- 違い：`agy -p`（1回きりの実行）では、MCP のツールの呼び出しに要る「mcp」の許可を尋ねられず、自動で拒否される。使うには `agy` の `settings.json` の `permissions.allow` に `mcp(<対象>)` を足すか、`--dangerously-skip-permissions` で起動する
+- 入口での扱い：無し。許可の決まりは `agy` 自身の設定のまま（Orca から起動した対話の `agy` では、呼ぶたびに尋ねる）
+- 影響：`agy -p` で予定表やメールを扱う自動の処理は、許可の決まりを足すまで動かない。足すときは、読むだけのツールに限る（送る道具を許可の決まりで通すと、送信の検査の確認を飛ばす）
 
 ### 2.3. 共通
 
@@ -222,7 +228,7 @@ agy
 
 ### 4.3. 自己点検
 
-`~/.claude/hooks/agent-hook-selftest.py` が、Codex と `agy` の形の入力を15の組で入口に流し、各エージェントの出力の形で期待どおりに返るかを見る（削除・送信・見出し・言語の検査、依頼の控え、指摘の受け渡し、人物情報のプロトコルの受け渡し、`agy` で何も出力しないこと）。実際のエージェントは起動しない。齋藤の環境では、`drift-check.py` が Codex・`agy` の実体のファイルか入口が変わったのを見つけると裏で回し、次の起動で結果を知らせる（結果は `~/.cache/agent-hook/selftest.json`）。失敗が出たら、3章を4.2と4.4で測り直す。
+`~/.claude/hooks/agent-hook-selftest.py` が、Codex と `agy` の形の入力を17の組で入口に流し、各エージェントの出力の形で期待どおりに返るかを見る（削除・送信・見出し・言語の検査、依頼の控え、指摘の受け渡し、人物情報のプロトコルの受け渡し、`agy` で何も出力しないこと）。実際のエージェントは起動しない。齋藤の環境では、`drift-check.py` が Codex・`agy` の実体のファイルか入口が変わったのを見つけると裏で回し、次の起動で結果を知らせる（結果は `~/.cache/agent-hook/selftest.json`）。失敗が出たら、3章を4.2と4.4で測り直す。
 
 自己点検が確かめるのは入口の読み替えと出力の形まで。エージェントが出力をどう扱うか（`{}` を拒否にする、など）は、4.4 の課題で実際のエージェントで確かめる。
 
@@ -236,5 +242,5 @@ agy
 
 ## 5. 版ごとの記録
 
-- 2026-12-12：Codex 0.177.1・`agy` 1.5.29 で、2章の各項目と3章を測った。入口 `agent-hook.py` と自己点検 `agent-hook-selftest.py` を作った。Orca 自身のものを除く全フックに `# hook-agents:` を書いた（MCP のツールに掛ける2本は、`agy` に MCP を持たせるまで Claude Code と Codex だけ）
+- 2026-12-12：Codex 0.177.1・`agy` 1.5.29 で、2章の各項目と3章を測った。入口 `agent-hook.py` と自己点検 `agent-hook-selftest.py` を作った。Orca 自身のものを除く全フックに `# hook-agents:` を書いた。同じ日に `agy` に MCP を持たせ（`call_mcp_tool` の読み替え）、MCP のツールに掛ける2本も `agy` に広げた
 - 2026-12-12：`agy` のスキルのフォルダのリンクは、1.5.9 では無視され、1.5.18 で読まれるようになった（[../guides/MULTI-HARNESS.md](../guides/MULTI-HARNESS.md) 2.3）。フックではないが、版で読み方が変わった例として残す
