@@ -258,6 +258,28 @@ class Routing(unittest.TestCase):
             self.assertEqual(len(self.calls('terminal create')),n)
             self.assertIn(a,self.script_text(self.calls('terminal create')[-1][1]))
 
+    def test_generic_launch(self):
+        task = '図書室の蔵書を整理したいです。'
+        query = task + '適切なcodexのセッションを立ち上げて。'
+        for opts in [(), ('--to', 'demo/general'), ('--to', str(self.root / 'general'))]:
+            result = self.invoke('codex', '--dry-run', '--agent', 'codex', *opts, query=query)
+            self.assertIn('新規 demo/general codex', result)
+        self.assertFalse(self.calls('worktree create'))
+        self.assertIn('新規 demo/general codex', self.invoke('codex', query=query))
+        prompt = next(self.base.glob('pj-orca-prompt-*')).read_text()
+        self.assertEqual(prompt.splitlines()[1:], [task])
+
+    def test_invalid_destination(self):
+        for target, query in [(self.base / 'demo/general', '図書室'),
+                              (self.root / 'general', 'Booksのセッションを開いて'),
+                              ('demo/general', '未登録案件のセッションを開いて'),
+                              ('demo/missing', '整理'), (None, '候補不明')]:
+            opts = ['--to', str(target)] if target else []
+            result = subprocess.run([sys.executable, self.go, 'go', '--dry-run', *opts, query],
+                                    env=self.env, capture_output=True, encoding='utf-8')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stderr.count('次に、'), 1, result.stderr)
+
     def test_stop(self):
         for a in AGENTS:
             self.invoke(a,'--to','demo/general',success=False)

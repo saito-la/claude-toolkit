@@ -272,8 +272,14 @@ def router():
     return _router
 
 
-def known_paths():
-    return {e['path'] for e in router().pj_recommend.load_or_build()}
+def dispatch_ready():
+    return hasattr(router(), 'GENERIC_LAUNCH')
+
+
+def known_paths(entries=None):
+    if entries is None:
+        entries = router().pj_recommend.load_or_build()
+    return {e['path'] for e in entries}
 
 
 def route(query):
@@ -579,20 +585,28 @@ def go(args, policy=None):
     if args.stdin and args.query:
         sys.exit('原文は標準入力か引数の片方だけに指定する')
     query = (sys.stdin.buffer.read().decode('utf-8') if args.stdin else ' '.join(args.query)).strip()
-    if not hasattr(router(), 'explicit_targets'):
+    if not dispatch_ready():
         sys.exit('pjの共通受付が未反映のため起動を停止')
     if not query or any(mark in query for mark in ('（振り分け済み：', '（振り分け：「')):
         sys.exit('空または受付済みの起動依頼')
-    provider = re.search(router().PROVIDER, query, re.I)
-    agent = args.agent or ('agy' if provider and provider[0].lower().startswith(('agy', 'antigravity'))
-                           else 'codex' if provider and provider[0].lower().startswith('codex') else 'claude')
     r = router()
+    suffix = r.GENERIC_LAUNCH.search(query)
+    prefix = re.search(r.PROVIDER, query, re.I)
+    provider = (suffix and suffix['cli']) or (prefix and prefix[0])
+    agent = args.agent or ('agy' if provider and provider.lower().startswith(('agy', 'antigravity'))
+                           else 'codex' if provider and provider.lower().startswith('codex') else 'claude')
     entries = r.pj_recommend.load_or_build()
+    paths = known_paths(entries)
     explicit = r.explicit_targets(query, entries)
     if args.to:
-        rel = args.to.strip('/')
-        if rel not in known_paths() or (explicit and rel not in explicit):
-            sys.exit('--toが未登録または明示先と矛盾するため停止')
+        target = Path(norm(args.to))
+        if target.is_absolute() and target.is_relative_to(PROJECTS):
+            target = target.relative_to(PROJECTS)
+        rel = target.as_posix()
+        if rel not in paths:
+            sys.exit('--toが未登録です' + chr(10) + '次に、pjの索引でAGENTS.mdのあるProjects配下の相対パスを確認してください')
+        if explicit and rel not in explicit:
+            sys.exit('--toが原文の明示先と矛盾します' + chr(10) + '次に、--toと原文の行き先を照合してください ' + ', '.join(explicit))
     elif len(explicit) == 1:
         rel = explicit[0]
     elif not explicit and (fixed := policy.fixed_target(r.match_text(query))):
@@ -603,8 +617,9 @@ def go(args, policy=None):
             print('決まらない')
             for p in explicit or cands:
                 print('候補のプロジェクト', p)
+            print('次に、pjの索引で行き先を確認し、--to <Projectsからの相対パス> --dry-runで検証してください', file=sys.stderr)
             sys.exit(2)
-    if rel not in known_paths() or not (Path(PROJECTS) / rel).is_dir():
+    if rel not in paths or not (Path(PROJECTS) / rel).is_dir():
         sys.exit('行き先が未登録または存在しないため停止')
     policy.prepare(args, rel, query)
     body = Path(args.prompt_file).read_text(encoding='utf-8-sig') if args.prompt_file else None
@@ -654,7 +669,7 @@ def add_go(sub):
     gg = sub.add_parser('go')
     gg.add_argument('--days', type=int, default=90)
     gg.add_argument('--new', action='store_true')
-    gg.add_argument('--to')
+    gg.add_argument('--to', help='登録済みのProjects配下の相対パスまたは絶対パス')
     gg.add_argument('--dry-run', action='store_true')
     gg.add_argument('--agent', choices=['claude', 'codex', 'agy'])
     gg.add_argument('--request-id')
@@ -667,8 +682,16 @@ def add_go(sub):
 def run(args, policy=None):
     try:
         go(args, policy)
+    except SystemExit as exc:
+        if not exc.code or exc.code == 2 or '次に、' in str(exc.code):
+            raise
+        hint = '次に、Orcaの作業場と受付状況を確認し、未送信の場合だけ原因を解消して--dry-runで検証してください'
+        if isinstance(exc.code, str):
+            sys.exit(exc.code + chr(10) + hint)
+        print(hint, file=sys.stderr)
+        raise
     except (sqlite3.Error, subprocess.SubprocessError, OSError, ValueError, KeyError) as exc:
-        sys.exit(f'受付を停止（{type(exc).__name__}）。状態を確認するまで再送しない')
+        sys.exit(f'受付を停止（{type(exc).__name__}）' + chr(10) + '次に、再送せずOrcaの作業場と受付状況を確認してください')
 
 
 if __name__ == '__main__':

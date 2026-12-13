@@ -172,6 +172,7 @@ related: [紛らわしい近傍プロジェクトの relpath]
 MacとWindowsのGit Bashで、`pj-open.sh`は同梱の[pj-dispatch.py](scripts/pj-dispatch.py)に渡す。個別環境で`~/.claude/pj-dispatch.py`を置いた場合はその入口から同じ実装を呼ぶ。Orcaに届かないときは停止する。`PJ_LAUNCHER=iterm`を明示した単体Claude起動は共通受付の対象外。
 
 - `pj-go.sh "<原文>" [--agent claude|codex|agy] [--new] [--request-id ID] [--prompt-file ファイル]`。CLIは引数、原文、Claudeの順に決める。候補から選んだときは同じオプションと原文を`pj-open.sh <行き先> --query "<原文>"`に渡す。明示先の矛盾や受付済みの印のある原文では開かない。
+- 行き先が決まらないときは、同じ原文に対して`go --to <登録先> --dry-run`で確認する。登録先はProjectsからの相対パスかその絶対パス。末尾でCLIだけを指定する独立した起動文は用件から外す。
 - 同じCLIと登録先の対話履歴を照合し、稼働中ならOrcaの端末に渡し、終了済みならCLIの会話IDで再開する。別件と明示的新規は分ける。`-c`は最新の会話を明示的に指定する場合だけ使う。宛先の競合、未対応、送信失敗時は別窓で再試行しない。
 - 同じ端末の`~/.local/state/pj/`で排他し、送信前に受付を記録する。IDは30日間、原文などのハッシュは5分間照合する。同じ依頼の再試行と訂正でIDを変えない。別の新規依頼には別のIDと`--new`を使う。受付記録は本文を持たない。端末間の排他と言い換えた依頼の同一性は保証しない。
 - `python3 tests/test_pj_routing.py -v`で一時ホームと模擬CLIによる隔離試験を実行する。WindowsではPythonのUTF-8モードを有効にする。

@@ -225,7 +225,18 @@ def rank_candidates(paths, matches, scores=None):
 
 
 # 起動句だけを切り出す。本文中の別案件名や定型語には投票させない。
-PROVIDER = r"(?:claude(?: *code)?|codex|agy|antigravity)(?: *[(（][^）)]*[）)])? *で *"
+CLI = r"(?:claude(?: *code)?|codex|agy|antigravity)(?: *[(（][^）)]*[）)])?"
+PROVIDER = CLI + r" *で *"
+# 独立した末尾の一文だけを外す。未登録の案件名を含む起動指示は残して停止する。
+GENERIC_LAUNCH = re.compile(
+    rf"(?<=[。！？!?\n])\s*(?:適切な|適切なプロジェクトで)? *(?:(?P<cli>{CLI}) *の)? *"
+    r"セッションを *(?:起動して|立ち上げて|開いて)(?:ください|下さい)?[。！!]*\s*$", re.I)
+
+
+def task_text(query):
+    return GENERIC_LAUNCH.sub("", query).strip()
+
+
 LAUNCH = re.compile(
     rf"(?:{PROVIDER})?[「『【]?(?P<name>[^。、，,！？!?「」『』【】]+?)[」』】]? *"
     rf"(?:の)? *(?:新しい|新規の?)? *(?:セッション|プロジェクト|作業場)? *(?:を|で|に)? *"
@@ -234,6 +245,7 @@ LAUNCH = re.compile(
 
 
 def launch_clause(query, entries):
+    query = task_text(query)
     names = {}
     for e in entries:
         path = e["path"]
@@ -271,7 +283,7 @@ def route(query):
         return ("DIRECT", explicit[0])
     if explicit:
         return ("CANDIDATES", [(p, "明示先") for p in explicit])
-    q_norm = match_text(query)
+    q_norm = match_text(task_text(query))
     fixed = [(entry["path"], "定型の依頼") for entry in entries if matches_pattern(q_norm, entry)]
     if len(fixed) == 1:
         return ("DIRECT", fixed[0][0])
@@ -338,8 +350,8 @@ def request_text(query, relpath, body=None):
     paths, task = launch_clause(body if body is not None else query, entries)
     if paths and relpath not in paths:
         sys.exit("明示した起動先と転送先が異なるため停止")
-    if not paths and body is None and re.search(r"セッションを[^。、]*?(?:起動|開いて|立ち上げ)", query):
-        sys.exit("起動先を特定できないため原文を転送しません")
+    if not paths and body is None and re.search(r"セッションを[^。、]*?(?:起動|開いて|立ち上げ)", task):
+        sys.exit("起動先を特定できないため原文を転送しません" + chr(10) + "次に、起動指示を除いた用件を--prompt-fileで指定してください")
     if not paths and body is None:
         entry = next((e for e in entries if e["path"] == relpath), {})
         names = [relpath, *relpath.split("/"), *(entry.get("aliases") or [])]
