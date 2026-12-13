@@ -50,7 +50,7 @@ ln -s "$TOOLKIT/tools/orca/bot-SOUL.md" "$BOT/SOUL.md"
 mkdir -p "$BOT/.claude" && ln -s "$TOOLKIT/tools/orca/bot-settings.json" "$BOT/.claude/settings.json"   # 10節
 ```
 
-Windows は symlink の作成に権限が要るので、symlink ではなくコピーにし、claude-toolkit を取り直すたびにコピーし直す。bot 機能は Mac 限定ではない。公式の文書は OS に触れていないが、1.4.265 以降の各版に Windows 版（`orca-windows-setup.exe`）があり、ソース（2026-11-22 の `af76ca77`）の bot のコードは OS で機能を絞らず、Windows 向けの扱い（プロジェクトの結び付けを junction で張る、MCP サーバーの `.cmd` の起動など）を持つ。Mac にだけあるのは、眠りかけの間の動き方の扱いである。
+Windows は symlink の作成に権限が要るので、symlink ではなくコピーにする。最初の1回だけ手で写せば、あとは claude-toolkit の更新（pull の後の `install.py`。配布パッケージなら `install.ps1`）が、`SOUL.md` と `.claude/settings.json` を正本に合わせて置き直す。対象にする bot と、持ち主が直した設定を触らない決まりは `install.py` の `place_orca_bots` にある。bot 機能は Mac 限定ではない。公式の文書は OS に触れていないが、1.4.265 以降の各版に Windows 版（`orca-windows-setup.exe`）があり、ソース（2026-11-22 の `af76ca77`）の bot のコードは OS で機能を絞らず、Windows 向けの扱い（プロジェクトの結び付けを junction で張る、MCP サーバーの `.cmd` の起動など）を持つ。Mac にだけあるのは、眠りかけの間の動き方の扱いである。
 
 持ち主が誰か、何を大事にしているかは書かず、グローバルの指示（`~/.claude/CLAUDE.md`）に任せる。bot は Claude Code として動くのでそれを読む。効いているかは8節で確かめる。持ち主に固有の受け持ち（別の機に開く、など）が要るなら、`bot-SOUL.md` を写して直すのではなく、グローバルの指示の側に書く。
 

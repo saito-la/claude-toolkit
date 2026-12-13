@@ -33,6 +33,8 @@
   tools/box/box.py               → ~/.local/bin/box（Windows は box.cmd と Git Bash 用の box）。Box API の呼び出し口（tools/box/README.md）
   tools/claude-chrome/claude-chrome.sh
                                  → ~/.local/bin/claude-chrome（macOS のみ）。AI が操作する Chrome の起動口（tools/claude-chrome/README.md）
+  tools/orca/bot-SOUL.md・bot-settings.json
+                                 → ~/.orca/bots/<名前>/SOUL.md・.claude/settings.json（秘書の bot だけ。place_orca_bots）
   settings.json の statusLine     → 未設定なら追記／本スクリプトが書いた値なら更新
   agy の settings.json の statusLine
                                  → agy が入っている端末だけ。未設定なら追記／本スクリプトが書いた値なら更新
@@ -389,6 +391,89 @@ def place_claude_chrome(root: Path, dry: bool, quiet: bool):
             log(f"⚠️  {dest} は別のファイルなので claude-chrome を置きませんでした（中身を確かめてください）", quiet)
     except OSError as e:
         log(f"⚠️  claude-chrome の配置に失敗しました（スキップして続行）: {e}", quiet)
+
+
+# 秘書の bot の SOUL.md が正本の symlink か写しであることの印。正本の冒頭の一文に含まれる
+BOT_SOUL_SIGN = "claude-toolkit の `tools/orca/bot-SOUL.md`"
+# bot の .claude/settings.json をここが置いたときの中身の SHA-256。持ち主が直したかを見分ける
+BOT_SETTINGS_STAMP = ".toolkit-bot-settings.sha256"
+
+
+def _text_of(path: Path):
+    """改行の違いを除いた中身。読めなければ None。"""
+    try:
+        return path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def place_orca_bots(root: Path, mode: str, dry: bool, quiet: bool):
+    """秘書の bot（Orca Bots）の SOUL.md と .claude/settings.json を正本に合わせる（tools/orca/bots.md 5節・10節）。
+
+    対象は ~/.orca/bots/<名前>/ のうち、SOUL.md が bot-SOUL.md への symlink か、その写し（正本の冒頭の
+    BOT_SOUL_SIGN を含む）の bot だけ。持ち主が自分で書いた SOUL.md の bot には何もしない。
+    Windows はコピー配置なので、これが無いと正本を直しても端末ごとに手で写し直すまで古いまま残る
+    （2026-12-13、bot が worker-start で chat モードのセッションを開いた件の修正を配るときに起きた）。
+
+    - SOUL.md：symlink で正本を指していれば何もしない。写しで中身が違えば、配置の方式で置き直す
+    - settings.json：symlink なら何もしない。無ければ置く。前回ここが置いたまま（BOT_SETTINGS_STAMP の
+      記録と同じ中身）なら置き直す。持ち主が直した・自分で書いたものは触らずに知らせる
+    bot が SOUL.md を読み直すのは新しいチャットからなので、効くのはそこから。
+    """
+    src_dir = root / "tools" / "orca"
+    src_soul, src_set = src_dir / "bot-SOUL.md", src_dir / "bot-settings.json"
+    bots = Path.home() / ".orca" / "bots"
+    if not src_soul.is_file() or not bots.is_dir():
+        return
+    head = "（dry-run）" if dry else ""
+    for bot in sorted(p for p in bots.iterdir() if p.is_dir()):
+        soul = bot / "SOUL.md"
+        if soul.is_symlink():
+            if os.path.basename(os.readlink(soul)) != "bot-SOUL.md":
+                continue
+            soul_ok = soul.exists()  # 切れたリンクは置き直す
+        else:
+            text = _text_of(soul)
+            if text is None or BOT_SOUL_SIGN not in text:
+                continue
+            soul_ok = text == _text_of(src_soul)
+        done = []
+        try:
+            if not soul_ok:
+                if not dry:
+                    _place(src_soul, soul, mode)
+                done.append("SOUL.md を置き直した")
+            if src_set.is_file():
+                dest = bot / ".claude" / "settings.json"
+                stamp = bot / ".claude" / BOT_SETTINGS_STAMP
+                if dest.is_symlink() and dest.exists():
+                    pass
+                elif dest.is_file() and _text_of(dest) == _text_of(src_set):
+                    if mode == "copy" and not dry and not stamp.is_file():
+                        stamp.write_text(_sha256(dest) + "\n", encoding="utf-8")
+                elif (not dest.exists() or dest.is_symlink()
+                      or (stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == _sha256(dest))):
+                    if not dry:
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        _place(src_set, dest, mode)
+                        if mode == "copy":
+                            stamp.write_text(_sha256(dest) + "\n", encoding="utf-8")
+                    done.append(".claude/settings.json を置いた")
+                else:
+                    log(f"⚠️  bot {bot.name} の .claude/settings.json は正本と違い、ここが置いたものでもないので触りませんでした"
+                        f"（正本は {src_set}）", quiet)
+        except OSError as e:
+            log(f"⚠️  bot {bot.name} の配置に失敗しました（スキップして続行）: {e}", quiet)
+            continue
+        if done:
+            log(f"{head}OK bot {bot.name}: {'・'.join(done)}（新しいチャットから効く）", quiet)
+        else:
+            log(f"ℹ️  bot {bot.name} の SOUL.md・settings.json は最新です", quiet)
 
 
 def _place_executables(root: Path, name: str, suffixes, mode: str, plan: Plan, dry: bool, quiet: bool):
@@ -1183,6 +1268,7 @@ def main() -> int:
     has_sl = place_statusline(root, a.mode, plan, a.dry_run, a.quiet)
     place_box(root, a.dry_run, a.quiet)
     place_claude_chrome(root, a.dry_run, a.quiet)
+    place_orca_bots(root, a.mode, a.dry_run, a.quiet)
     remove_orphans(plan, prev, root, a.dry_run, a.quiet)
     sync_llm_wiki(a.mode, a.dry_run, a.quiet)
     if not a.no_settings and has_sl:
