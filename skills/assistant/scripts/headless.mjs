@@ -31,7 +31,7 @@
  * （書き込まない）・完了の判定・組み立てたコマンドを表示する。
  */
 import { spawn, spawnSync, execFile } from 'child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { hostname, tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -85,9 +85,10 @@ const gitRaw = (cwd, ...args) => {
 };
 const git = (cwd, ...args) => gitRaw(cwd, ...args)?.trim() ?? null;
 // パスの一覧は -z で読む。trim() は porcelain の1行目の先頭の空白（' M path'）を消して桁をずらし、引用符は日本語のパスを "\346..." に変えるため
-const gitPathsZ = (cwd, ...args) => (gitRaw(cwd, ...args, '-z') || '').split('\0').filter(Boolean);
+const gitPathsZ = (cwd, ...args) => gitRaw(cwd, ...args, '-z')?.split('\0').filter(Boolean);
 const dirtyPaths = (top) => {
   const recs = gitPathsZ(top, 'status', '--porcelain', '--untracked-files=no');
+  if (!recs) return null;
   const out = [];
   for (let i = 0; i < recs.length; i++) {
     out.push(recs[i].slice(3));
@@ -212,25 +213,42 @@ async function syncRepos({ apply }) {
     const stop = (why) => { stops.push(`${name}：${why}`); lines.push(`  ✖ ${name}：${why}`); };
     if (!git(top, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')) { lines.push(`  ・ ${name}：上流が無いので追随しない`); return; }
     if (fetched[k]) return stop(`fetch に失敗（${fetched[k]}）`);
-    const behind = Number(git(top, 'rev-list', '--count', 'HEAD..@{u}') || 0);
-    const ahead = Number(git(top, 'rev-list', '--count', '@{u}..HEAD') || 0);
+    const target = git(top, 'rev-parse', '--verify', '@{u}');
+    const counts = target && git(top, 'rev-list', '--left-right', '--count', 'HEAD...' + target);
+    if (!counts) return stop('上流との差を確認できない');
+    const [ahead, behind] = counts.split(/\s+/).map(Number);
     const dirty = dirtyPaths(top);
+    if (!dirty) return stop('手元の変更を確認できない');
     if (top === instTop) {
       if (dirty.length) return stop(`インスタンスに未コミットの変更がある（${dirty.slice(0, 3).join(', ')}）`);
       if (ahead) return stop(`インスタンスに未 push の commit が ${ahead} 件ある`);
     }
     if (!behind) return;
     if (ahead) return stop(`分岐している（手元だけに ${ahead} 件、origin だけに ${behind} 件）`);
-    const incoming = gitPathsZ(top, 'diff', '--name-only', 'HEAD', '@{u}');
-    const overlap = dirty.filter((f) => incoming.includes(f));
-    if (overlap.length) return stop(`手元の未コミットの変更と取り込む変更が重なる（${overlap.slice(0, 3).join(', ')}）`);
-    merges.push({ top, name, behind });
+    // 改名は削除と追加に分ける。未追跡・除外ファイルは上流が新設する場所だけを調べる。
+    const incoming = gitPathsZ(top, 'diff', '--no-renames', '--name-status', 'HEAD', target);
+    if (!incoming || incoming.length % 2) return stop('取り込む変更を確認できない');
+    const changed = new Set(dirty);
+    const overlap = [];
+    for (let i = 0; i < incoming.length; i += 2) {
+      const path = incoming[i + 1];
+      if (changed.has(path)) overlap.push(path);
+      else if (incoming[i] === 'A') {
+        try {
+          if (lstatSync(join(top, path), { throwIfNoEntry: false })) overlap.push(path);
+        } catch (e) {
+          return stop(`追加先を確認できない（${JSON.stringify(path)}、${e.code}）。一括退避禁止`);
+        }
+      }
+    }
+    if (overlap.length) return stop(`手元と上流の変更が重なる（${overlap.map(p => JSON.stringify(p)).join(', ')}）。一括退避禁止。対象だけを照合し、復旧手順（daily-and-update.md 7.1）に従う`);
+    merges.push({ top, name, behind, target });
   });
   lines.unshift(`  ${repos.length} 個のリポジトリを fetch した（インスタンス ${instTop ? tilde(instTop) : 'は git ではない'}）`);
   if (stops.length) return { ok: false, lines: [...lines, `  → 止まる条件に ${stops.length} 件当たったので、どのリポジトリも動かさない`] };
   for (const m of merges) {
     if (!apply) { lines.push(`  ↓ ${m.name}：${m.behind} コミット遅れ（追随する）`); continue; }
-    if (git(m.top, 'merge', '-q', '--ff-only', '@{u}') === null) return { ok: false, lines: [...lines, `  ✖ ${m.name}：fast-forward できなかった。ここで止まる`] };
+    if (git(m.top, 'merge', '-q', '--ff-only', '--no-autostash', '--no-overwrite-ignore', m.target) === null) return { ok: false, lines: [...lines, `  ✖ ${m.name}：fast-forward できなかった。一括退避せず停止する`] };
     lines.push(`  ↓ ${m.name}：${m.behind} コミット追随した`);
   }
   if (!merges.length) lines.push('  すべて origin と同じ位置');
