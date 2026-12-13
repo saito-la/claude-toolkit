@@ -9,14 +9,28 @@ wt-finish.sh は、終了の手順で統合した worktree の git-dir に印 `p
 事実だけを見て、発言の中身からは何も推測しない。
 
 速さのため、git の1回の呼び出しで印の有無だけを見る。印が無ければ何もしない。Orca への書き込みは
-待たずに切り離す。どこで失敗しても発言は止めない（常に終了コード 0）。
+待たずに切り離す。どこで失敗しても発言は止めない（常に終了コード 0）。印を消せなかったときは
+wt-cleanup.log に1行残す（残った印で、続いている作業場が閉じられうるため）。git の出力は UTF-8 として読む。
 """
 import json
 import os
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
+
+
+def note(path, msg):
+    """失敗を wt-sweep.py と同じ記録（~/.cache/pj/wt-cleanup.log）に1行残す。記録にも失敗したら諦める。"""
+    try:
+        log = Path.home() / ".cache" / "pj" / "wt-cleanup.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        shown = os.path.normpath(path).replace(str(Path.home()), "~", 1)
+        with log.open("a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {shown} {msg}\n")
+    except Exception:
+        pass
 
 
 def main():
@@ -29,8 +43,9 @@ def main():
             cwd = os.getcwd()
     try:
         gd = subprocess.run(["git", "-C", cwd, "rev-parse", "--absolute-git-dir", "--show-toplevel"],
-                            capture_output=True, text=True, timeout=5).stdout.split("\n")
-    except Exception:
+                            capture_output=True, encoding="utf-8", errors="replace", timeout=5).stdout.split("\n")
+    except Exception as e:
+        note(cwd, f"発言のフック：git で終了の印を確かめられなかった（{type(e).__name__}）")
         return
     if len(gd) < 2 or not gd[0]:
         return
@@ -39,7 +54,8 @@ def main():
         return
     try:
         mark.unlink()
-    except OSError:
+    except OSError as e:
+        note(gd[1], f"発言のフック：終了の印を消せなかった（{e}）")
         return
     orca = shutil.which("orca") or "/Applications/Orca.app/Contents/Resources/bin/orca"
     if os.access(orca, os.X_OK):

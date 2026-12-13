@@ -57,7 +57,8 @@ def _machine_name():
     if os.name == "nt":
         return (os.environ.get("COMPUTERNAME") or platform.node() or "windows").lower()
     try:
-        n = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True).stdout.strip()
+        n = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, encoding="utf-8",
+                           errors="replace").stdout.strip()
     except OSError:
         n = ""
     return (n or os.uname().nodename.split(".")[0]).lower()

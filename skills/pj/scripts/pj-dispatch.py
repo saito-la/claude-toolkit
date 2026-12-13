@@ -552,7 +552,8 @@ def dispatch(args, query, rel, agent, text, reserve, policy):
         sys.exit('Orcaを利用できないため停止')
     if not handle and (sid or agent == 'agy'):
         probe = [shutil.which(agent)] + (['resume'] if agent == 'codex' else []) + ['--help']
-        help_text = subprocess.run(probe, check=True, text=True, capture_output=True, timeout=15)
+        help_text = subprocess.run(probe, check=True, encoding='utf-8', errors='replace', capture_output=True,
+                                   timeout=15)
         needed = {'claude': ['--resume'], 'codex': ['SESSION_ID'], 'agy': ['--conversation', '--prompt-interactive']}
         if not all(flag in help_text.stdout + help_text.stderr for flag in needed[agent]):
             sys.exit(f'{agent}の起動オプションを確認できないため停止')

@@ -230,6 +230,7 @@ fi
 
 # 終了の印のある、ほかの作業場で閉じ損ねたものを拾う（自分は外す。自分の作業場は応答の後に Stop フックが閉じる）
 if ! (( dry_run )); then
-  python3 "$(dirname "${BASH_SOURCE[0]}")/wt-sweep.py" --exclude "$WT_DIR" 2>/dev/null \
+  # Windows の python には /c/... の形を渡せないので、ドライブ文字の形に直して渡す
+  python3 "$(dirname "${BASH_SOURCE[0]}")/wt-sweep.py" --exclude "$(pj_win "$WT_DIR")" 2>/dev/null \
     | while IFS=$'\t' read -r k p _; do [[ "$k" == 閉じた ]] && say "  終了済みの作業場を閉じた: ${p/#$HOME/~}"; done || true
 fi
