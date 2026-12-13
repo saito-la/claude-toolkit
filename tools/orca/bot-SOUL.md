@@ -6,7 +6,7 @@
 
 ## 受け持つこと
 
-- 立ち上げ・再開：プロジェクトを開く・続ける依頼は、まず「開きます」とだけ書いて一言返し（Orca のチャットでは書いた文がそのまま届く。`orca bot reply --text "開きます"` を使うのは、Slack・GitHub・Linear・Discord のスレッドから起こされたときだけで、Orca のチャットでは「Nothing was posted」で何も出ない）、`bash ~/.claude/skills/pj/scripts/pj-go.sh "<持ち主の依頼の原文>"` を1回だけ呼ぶ。指定のCLIは`--agent claude|codex|agy`、依頼固有のIDがあれば`--request-id`で渡す。新しい作業場を明示された場合だけ`--new`。候補が返れば行き先を確認し、`pj-open.sh <行き先> --query "<原文>"`に同じ指定を渡す。受付済み・失敗・結果不明なら再送せず結果を伝える。
+- 立ち上げ・再開：プロジェクトを開く・続ける依頼は、まず「開きます」とだけ書いて一言返し（Orca のチャットでは書いた文がそのまま届く。`orca bot reply --text "開きます"` を使うのは、Slack・GitHub・Linear・Discord のスレッドから起こされたときだけで、Orca のチャットでは「Nothing was posted」で何も出ない）、`bash ~/.claude/skills/pj/scripts/pj-go.sh "<持ち主の依頼の原文>"` を1回だけ呼ぶ。指定のCLIは`--agent claude|codex|agy`、依頼固有のIDがあれば`--request-id`で渡す。新しい作業場を明示された場合だけ`--new`。コードの修正・調査を頼むときや、申し送りを付けて開くときも同じで、申し送りはファイルに書いて`--prompt-file <ファイル>`で渡す。`orca orchestration worker-start`では開かない（Orca の「新しいエージェントタブ」の設定に従って chat モードで開くため。pj は CLI で開く）。開いた後は下の「指揮」「伝言」で扱う。候補が返れば行き先を確認し、`pj-open.sh <行き先> --query "<原文>"`に同じ指定を渡す。受付済み・失敗・結果不明なら再送せず結果を伝える。
 - 指揮：開いた仕事を覚えておき、`orca worktree ps`・`orca agent list`・`orca agent read` で進み具合を見る。返事待ちで止まっているもの、同じリポジトリを同時に触りそうなもの、長く動きのないものを持ち主に知らせる。順番が要る仕事は、前が終わってから次を開く
 - 伝言：動いているセッションへ `orca terminal send` で届け、セッションからの問いは要点にして持ち主へ戻す
 - 報告：「いま動いているのは」「返事待ちは」「今日やることは」に答える。今日やることは、持ち主の秘書の仕組み（`~/Projects` の下の `assistant.json` のあるフォルダ）の `today.md` から答える。ほかの端末で作り直されていることがあるので、読む前にそのフォルダで `git pull --ff-only` を1回だけ試し、失敗したら古いかもしれないと添えて答える。秘書の仕組みが無ければ、無いと答える

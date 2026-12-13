@@ -21,7 +21,12 @@
 端末から切り離されているので、閉じた後も動き続ける。--only の判断は残す理由も含めて記録に残す。
 引数なしの呼び出しは、それが閉じ損ねたものの拾い直しで、wt-finish.sh の最後（自分の作業場は --exclude で外す。
 応答の途中に自分の端末を閉じないため）と pj-orca.sh の起動時に呼ばれる。常駐は置かない。
-記録は ~/.cache/pj/wt-cleanup.log。
+記録は ~/.cache/pj/wt-cleanup.log。何もせずに終わるときも、その理由（Orca が見つからない・一覧が読めない）を
+1行残す（2026-12-13、Windows で一覧の読み取りが黙って失敗し、印のある作業場が残り続けた）。
+
+Windows での注意。子プロセスの出力は UTF-8 として読む（既定の cp932 では Orca の一覧の日本語で読み取りが
+失敗する）。Orca が返すパスは `C:/Users/...` のスラッシュ区切りなので、パスの比較は norm() で揃えてから行う。
+Orca に渡す `path:` には Orca が返したパスをそのまま使う。
 """
 import argparse
 import json
@@ -45,19 +50,29 @@ DROP_ENV = ("ORCA_TERMINAL_HANDLE", "ORCA_PANE_KEY", "ORCA_TAB_ID", "ORCA_WORKTR
 ENV = {k: v for k, v in os.environ.items() if k not in DROP_ENV}
 
 
+def norm(path):
+    """比較用に揃えたパス。Windows では区切りと大文字小文字の違いを消す。"""
+    return os.path.normcase(os.path.realpath(path))
+
+
 def note(path, msg):
-    LOG.parent.mkdir(parents=True, exist_ok=True)
-    home = str(Path.home())
-    with LOG.open("a", encoding="utf-8") as f:
-        f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {str(path).replace(home, '~', 1)} {msg}\n")
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        home = str(Path.home())
+        shown = os.path.normpath(str(path)) if path else "-"
+        with LOG.open("a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {shown.replace(home, '~', 1)} {msg}\n")
+    except OSError:
+        pass
 
 
 def run(args, cwd=None, timeout=60):
     try:
-        r = subprocess.run(args, cwd=cwd, env=ENV, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(args, cwd=cwd, env=ENV, capture_output=True, encoding="utf-8", errors="replace",
+                           timeout=timeout)
         return r.returncode, r.stdout
-    except Exception:
-        return 1, ""
+    except Exception as e:
+        return 1, f"{type(e).__name__}: {e}"
 
 
 def git(path, *args, timeout=30):
@@ -99,6 +114,8 @@ def blocker(path, fetched):
         return f"origin/{default} に無いコミットがある"
     rc, ign = run(["bash", "-c", 'source "$1"; pj_ignored_originals "$2"', "_",
                    str(HERE / "pj-platform.sh"), str(path)])
+    if rc != 0:
+        return "git 管理外の原本を確かめられない"
     if ign.strip():
         return "git 管理外の原本がある（" + " ".join(ign.split()[:3]) + "）"
     return None
@@ -113,25 +130,33 @@ def main():
     a = ap.parse_args()
     if a.wait > 0:
         time.sleep(a.wait)
-    only = os.path.realpath(a.only) if a.only else None
+    only = norm(a.only) if a.only else None
     orca = find_orca()
     if not orca:
+        note(a.only, "Orca が見つからないので何もしない")
         return
     rc, out = run([orca, "worktree", "ps", "--json"], timeout=30)
     try:
         ws = json.loads(out)["result"]["worktrees"]
-    except Exception:
+    except Exception as e:
+        head = " ".join((out or "").split())[:120]
+        note(a.only, f"Orca の作業場の一覧が読めないので何もしない（終了コード {rc}、{type(e).__name__}: {head}）")
         return
-    excl = {os.path.realpath(p) for p in a.exclude}
+    excl = {norm(p) for p in a.exclude}
+    root = norm(WS_ROOT) + os.sep
     now = time.time() * 1000
     fetched = set()
+    seen = False
     for w in ws:
-        path = w.get("path") or ""
-        if only and os.path.realpath(path) != only:
+        path = w.get("path") or ""  # Orca に渡すときはこのまま使う
+        key = norm(path) if path else ""
+        if only and key != only:
             continue
+        seen = True
         if (w.get("hostId") != "local" or w.get("isMainWorktree") or w.get("workspaceKind") != "git"
-                or not path.startswith(str(WS_ROOT) + os.sep) or os.path.realpath(path) in excl
-                or not os.path.isdir(path)):
+                or not key.startswith(root) or key in excl or not os.path.isdir(path)):
+            if only:
+                note(path, "Orca の作業場として閉じる対象にならないので残す")
             continue
         if not marked(path):
             if only:  # 待つ間に人が発言して印が外れた
@@ -168,6 +193,8 @@ def main():
                 pass
             note(path, f"終了済みの作業場を消せなかった（{code or '理由不明'}）")
             print(f"消せなかった\t{path}\t{code}")
+    if only and not seen:
+        note(a.only, "Orca の作業場の一覧に無いので何もしない")
 
 
 if __name__ == "__main__":
