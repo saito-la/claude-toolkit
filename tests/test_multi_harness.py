@@ -97,6 +97,21 @@ class Harness(unittest.TestCase):
         self.assertEqual(self.invoke("--apply", "--verified", "agy"), 0)
         self.assertIn("demo", self.m.obj(path)["mcpServers"])
 
+    def test_codex_drops_marker(self):
+        # Codex が config.toml を書き直して begin の印を落としても、管理した項目を外せる。
+        self.invoke("--apply")
+        self.invoke("--apply", "--verified", "codex")
+        self.invoke("--apply", "--verified", "agy")
+        text = self.cfg.read_text(encoding="utf-8")
+        self.assertIn("# toolkit demo begin", text)
+        self.cfg.write_text(text.replace("# toolkit demo begin" + chr(10), ""), encoding="utf-8")
+        self.source.write_text("{}")
+        self.invoke("--apply")
+        text = self.cfg.read_text(encoding="utf-8")
+        self.assertNotIn("demo", tomllib.loads(text).get("mcp_servers", {}))
+        self.assertNotIn("# toolkit demo", text)
+        self.assertIn("# keep", text)
+
     def test_conflicts(self):
         extra = self.home / ".local/share/orca/codex-accounts/demo/home"
         extra.mkdir(parents=True)

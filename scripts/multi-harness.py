@@ -199,13 +199,16 @@ def sync_server(sync, home, agent, name, cfg):
         tag = "# toolkit " + name
         start, end = tag + " begin" + NL, tag + " end" + NL
         if current is not None:
-            if text.count(start) != 1 or text.count(end) != 1:
+            # Codex は config.toml を書き直すときに印のコメントを落とすことがある（2026-12-13、311C4W991 で
+            # begin だけが消えた）。中身が台帳のハッシュと一致することは上で確かめたので、表の見出しから区間を探す。
+            text = text if text.endswith(NL) else text + NL
+            block_re = re.compile("(?m)^(?:" + re.escape(tag) + " begin\n)?\[mcp_servers\." + re.escape(name)
+                                  + "\]\n(?:(?!\[)(?!" + re.escape(tag) + " end).*\n)*(?:" + re.escape(tag) + " end\n)?")
+            if len(block_re.findall(text)) != 1:
                 raise ValueError("管理区間を確認 " + name)
-            before, tail = text.split(start)
-            block, after = tail.split(end)
-            if old.get("block") != digest(block):
-                raise ValueError("管理区間の手動変更 " + name)
-            text = before + after
+            text = block_re.sub("", text, count=1)
+            if name in tomllib.loads(text).get("mcp_servers", {}):
+                raise ValueError("管理区間を確認 " + name)
         if cfg:
             block = "[mcp_servers." + name + "]" + NL
             for k, v in cfg.items():
