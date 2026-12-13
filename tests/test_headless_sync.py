@@ -42,10 +42,11 @@ class SyncTest(unittest.TestCase):
         index = self.git(self.repo, 'ls-files', '-s')
         result = subprocess.run(['node', str(ENGINE), 'sync'], cwd=self.repo.parent.parent,
                                 env=self.env, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 1 if conflict else 0, result.stdout + result.stderr)
+        # 台帳のリポジトリは追随できなくても止めず（終了コード 0）、そのリポジトリだけ動かさずに知らせる
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         if conflict:
             self.assertIn(conflict, result.stdout)
-            self.assertIn('一括退避禁止', result.stdout)
+            self.assertIn('作業コピーのまま読む', result.stdout)
             self.assertNotIn('unrelated', result.stdout)
             self.assertEqual(index, self.git(self.repo, 'ls-files', '-s'))
         expected = before if conflict else self.git(self.src, 'rev-parse', 'HEAD')
@@ -78,6 +79,19 @@ class SyncTest(unittest.TestCase):
         self.git(self.src, 'add', '-f', 'private/data')
         self.commit()
         self.sync('private/data')
+
+    def test_diverged(self):
+        (self.repo / 'local.md').write_text('local')
+        self.git(self.repo, 'add', 'local.md')
+        self.git(self.repo, 'commit', '-qm', 'local')
+        (self.src / 'another').write_text('remote')
+        self.commit()
+        before = self.git(self.repo, 'rev-parse', 'HEAD')
+        result = subprocess.run(['node', str(ENGINE), 'sync'], cwd=self.repo.parent.parent,
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('分岐している', result.stdout)
+        self.assertEqual(before, self.git(self.repo, 'rev-parse', 'HEAD'))
 
     def test_unrelated(self):
         (self.repo / 'action-items.md').write_text('edits')

@@ -10,7 +10,7 @@
  *   1. ロックを取る（data/headless.lock。mkdir で取り、PID と開始時刻を書く。PID が終わっていれば古いロックとして外す）
  *   2. 今日の完了の記録（data/steps.json の init。lib/steps.mjs）があれば、何もせず 0 で終わる
  *   3. インスタンスと台帳のリポジトリを fetch し、fast-forward で追随する（sync。止まる条件は syncRepos の冒頭）。
- *      止まる条件に1つでも当たれば、どのリポジトリも動かさずに止まる
+ *      止まるのはインスタンスの問題だけ。台帳のリポジトリは追随できなくても止めず、作業コピーのまま読んで報告に書く
  *   4. Apple Notes の取り込み（features.appleNotes の Mac）を、claude を起こす前に notes-to-doc.mjs --apply で済ませる。
  *      冷えた Notes の最初の検索は1分を超え、開始時のフックの打ち切りに収まらないため、ここで長く待つ（NOTES_TIMEOUT）。
  *      失敗しても init は続ける（Notes は次の回に残る）が、完了の確かめで落ちる
@@ -187,15 +187,18 @@ async function pool(items, n, fn) {
 }
 
 /**
- * インスタンスと台帳のリポジトリを fetch し、fast-forward で追随する。返すのは { ok, lines }。
- * 止まる条件（1つでも当たれば、どのリポジトリも merge しない）：
+ * インスタンスと台帳のリポジトリを fetch し、fast-forward で追随する。返すのは { ok, lines, held }。
+ * 追随できない条件：
  *   - fetch の失敗
  *   - 手元と origin の両方に相手に無い commit がある（分岐）
  *   - 手元の未コミットの変更と、取り込む変更が同じファイルに触れる
  *   - インスタンスのリポジトリに未コミットの変更か未 push の commit がある（ほかのセッションが書いている途中かもしれず、
  *     init が commit・push すると巻き込む）
- * 台帳のリポジトリの、取り込む変更と重ならない未コミットの変更は止める理由にしない。init が台帳に書くのは close-items.mjs
- * だけで、それは台帳と退避先の2ファイルだけを commit し、台帳そのものに未コミットの変更があれば触らない。
+ * インスタンスで当たれば止まり（ok: false）、どのリポジトリも merge しない。台帳のリポジトリで当たれば、そのリポジトリだけ
+ * 追随せずに held へ入れ、作業コピーのまま読んで続ける。台帳1件の作業コピーの状態で朝の init が丸ごと止まっていたため
+ * （2026-12-13・12-14 と2日続いた）。追随しなかった台帳への書き戻しは close-items.mjs が自分で見分けて保留する。
+ * 台帳のリポジトリの、取り込む変更と重ならない未コミットの変更は追随を止める理由にしない。init が台帳に書くのは
+ * close-items.mjs だけで、それは台帳と退避先の2ファイルだけを commit し、台帳そのものに未コミットの変更があれば触らない。
  * 上流の無いリポジトリは追随しない（止めない）。
  */
 async function syncRepos({ apply }) {
@@ -207,10 +210,13 @@ async function syncRepos({ apply }) {
   });
   const lines = [];
   const stops = [];
+  const held = [];
   const merges = [];
   repos.forEach((top, k) => {
     const name = tilde(top);
-    const stop = (why) => { stops.push(`${name}：${why}`); lines.push(`  ✖ ${name}：${why}`); };
+    const stop = top === instTop
+      ? (why) => { stops.push(`${name}：${why}`); lines.push(`  ✖ ${name}：${why}`); }
+      : (why) => { held.push(`${name}：${why}`); lines.push(`  ⚠ ${name}：${why}。追随せず、作業コピーのまま読む`); };
     if (!git(top, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')) { lines.push(`  ・ ${name}：上流が無いので追随しない`); return; }
     if (fetched[k]) return stop(`fetch に失敗（${fetched[k]}）`);
     const target = git(top, 'rev-parse', '--verify', '@{u}');
@@ -245,14 +251,19 @@ async function syncRepos({ apply }) {
     merges.push({ top, name, behind, target });
   });
   lines.unshift(`  ${repos.length} 個のリポジトリを fetch した（インスタンス ${instTop ? tilde(instTop) : 'は git ではない'}）`);
-  if (stops.length) return { ok: false, lines: [...lines, `  → 止まる条件に ${stops.length} 件当たったので、どのリポジトリも動かさない`] };
+  if (stops.length) return { ok: false, held, lines: [...lines, `  → インスタンスが止まる条件に当たったので、どのリポジトリも動かさない`] };
   for (const m of merges) {
     if (!apply) { lines.push(`  ↓ ${m.name}：${m.behind} コミット遅れ（追随する）`); continue; }
-    if (git(m.top, 'merge', '-q', '--ff-only', '--no-autostash', '--no-overwrite-ignore', m.target) === null) return { ok: false, lines: [...lines, `  ✖ ${m.name}：fast-forward できなかった。一括退避せず停止する`] };
+    if (git(m.top, 'merge', '-q', '--ff-only', '--no-autostash', '--no-overwrite-ignore', m.target) === null) {
+      if (m.top === instTop) return { ok: false, held, lines: [...lines, `  ✖ ${m.name}：fast-forward できなかった。一括退避せず停止する`] };
+      held.push(`${m.name}：fast-forward できなかった`);
+      lines.push(`  ⚠ ${m.name}：fast-forward できなかった。一括退避せず、作業コピーのまま読む`);
+      continue;
+    }
     lines.push(`  ↓ ${m.name}：${m.behind} コミット追随した`);
   }
-  if (!merges.length) lines.push('  すべて origin と同じ位置');
-  return { ok: true, lines };
+  if (!merges.length && !held.length) lines.push('  すべて origin と同じ位置');
+  return { ok: true, held, lines };
 }
 
 // ── claude の呼び方 ───────────────────────────────────────
@@ -301,13 +312,18 @@ function claudeArgs() {
 
 // project だけを読むセッションでは、使い手のスキル（~/.claude/skills/assistant）と AGENTS.md が読まれない（2026-11-29 に確かめた）。
 // 「init」だけでは手順に届かないので、SKILL.md の場所を書いて渡す
-const PROMPT = [
+const basePrompt = [
   'init',
   '',
   `秘書の仕組みの朝の一式（init）を、無人の入口 ${join(HERE, 'headless.mjs')} から走らせている。Claude Code の組み込みの /init ではない。`,
   `このセッションでは使い手のスキルと AGENTS.md が自動では読まれないので、最初に ${join(ENGINE, 'SKILL.md')} と、このフォルダに AGENTS.md があればそれを読み、SKILL.md の「init」のとおりに進める。無人のときの違いは ${DOC}「7. 無人の入口」。`,
   '人に問いかけて待たない。使い手の承認が要る操作と、相手に届く操作（送信・予約送信・共有）はせず、報告に書く。',
-].join('\n');
+];
+let PROMPT = basePrompt.join('\n');
+// 追随できなかった台帳を依頼文に足す。today.md の読み手が、古い版から作った行があると分かるように
+const withHeld = (held) => (held.length
+  ? [...basePrompt, '', '同期で次の台帳のリポジトリは origin に追随できず、作業コピーのまま読んでいる（そこから作った行は古い版によることがある）。today.md の「更新：」の行の直後に「⚠ 追随できなかった台帳：<リポジトリ>（<理由>）」を1行で書き、報告にも書く。直し方は SKILL.md の手順書「7.1」の復旧手順：', ...held.map((h) => `- ${h}`)].join('\n')
+  : basePrompt.join('\n'));
 
 const shq = (s) => (/^[\w@%+=:,./~-]+$/.test(s) ? s : `'${String(s).replace(/'/g, `'"'"'`)}'`);
 
@@ -438,6 +454,7 @@ async function dryRun(today) {
   const r = await syncRepos({ apply: false });
   console.log(r.lines.join('\n'));
   console.log(`   → ${r.ok ? '続ける' : 'ここで止まり、終了コード 1 で終わる'}`);
+  PROMPT = withHeld(r.held);
   if (notesOn()) {
     console.log(`4. Apple Notes の取り込み（notes-to-doc.mjs --apply、Notes を待つのは ${NOTES_TIMEOUT} 秒まで）。試運転では --apply を付けずに読むだけ流す`);
     console.log(importNotes(false));
@@ -483,6 +500,7 @@ async function initCmd() {
     const r = await syncRepos({ apply: true });
     say(`同期\n${r.lines.join('\n')}`);
     if (!r.ok) { say('同期できないので init を走らせずに止まる'); return 1; }
+    PROMPT = withHeld(r.held);
     if (notesOn()) say(`Apple Notes の取り込み\n${importNotes(true)}`);
     say(`claude（${H.model}）で init を走らせる。打ち切り ${H.timeoutMinutes} 分`);
     const c = await runClaude(owner, args);
