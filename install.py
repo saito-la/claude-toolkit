@@ -581,6 +581,19 @@ def _python_for_agents() -> str:
     return "python3"
 
 
+def _agy_statusline_command(script: Path) -> str:
+    """agy の statusLine.command を組み立てる。
+
+    Windows の agy（1.5.30 で確認）は command を cmd /c へ単一引数として渡すため、
+    ダブルクォートがあると \" にエスケープされて Python がファイルを開けなくなる。
+    8.3 短縮パスで空白を消し、空白が無ければクォートを付けずに並べる。"""
+    py = _python_for_agents()
+    if platform.system() == "Windows":
+        s = _windows_short_path(str(script)).replace("\\", "/")
+        return f"{py} {s}" if " " not in s else f'{py} "{s}"'
+    return f'{py} "{script}"'
+
+
 def ensure_agy_statusline(dry: bool, quiet: bool):
     """agy の status line を agy_statusline.py にする（agy が入っている端末だけ）。
 
@@ -598,8 +611,14 @@ def ensure_agy_statusline(dry: bool, quiet: bool):
     except json.JSONDecodeError:
         log("⚠️  agy の settings.json が読めないため status line を設定しません", quiet)
         return
-    want = {"type": "command",
-            "command": f'{_python_for_agents()} "{str(script).replace(chr(92), "/")}"'}
+    cmd = _agy_statusline_command(script)
+    if platform.system() == "Windows" and '"' in cmd:
+        log(
+            "⚠️  agy_statusline.py のパスに空白が残り、8.3 短縮名も取得できませんでした。"
+            "statusLine が動かない場合は空白を含まない場所へ配置してください",
+            quiet,
+        )
+    want = {"type": "command", "command": cmd}
     cur = settings.get("statusLine")
     if cur == want:
         log("ℹ️  agy の status line は最新です", quiet)
