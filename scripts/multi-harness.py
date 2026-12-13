@@ -202,8 +202,9 @@ def sync_server(sync, home, agent, name, cfg):
             # Codex は config.toml を書き直すときに印のコメントを落とすことがある（2026-12-13、311C4W991 で
             # begin だけが消えた）。中身が台帳のハッシュと一致することは上で確かめたので、表の見出しから区間を探す。
             text = text if text.endswith(NL) else text + NL
-            block_re = re.compile("(?m)^(?:" + re.escape(tag) + " begin\n)?\[mcp_servers\." + re.escape(name)
-                                  + "\]\n(?:(?!\[)(?!" + re.escape(tag) + " end).*\n)*(?:" + re.escape(tag) + " end\n)?")
+            head, mark = re.escape("[mcp_servers." + name + "]"), re.escape(tag)
+            block_re = re.compile(r"(?m)^(?:" + mark + r" begin\n)?" + head + r"\n(?:(?!\[)(?!" + mark + r" end).*\n)*(?:"
+                                  + mark + r" end\n)?")
             if len(block_re.findall(text)) != 1:
                 raise ValueError("管理区間を確認 " + name)
             text = block_re.sub("", text, count=1)
