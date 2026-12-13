@@ -362,7 +362,9 @@ def emit_agy(event, cevent, agg, data):
         if agg["deny"]:
             return {"decision": "deny", "reason": "\n".join(agg["deny"])}
         if agg["ask"]:
-            return {"decision": "ask", "reason": "\n".join(agg["ask"])}
+            # 1.5.30 の既定の Auto モードは ask を尋ねずに通すので、Codex と同じく止める（AGENT-GAPS.md の A13）
+            return {"decision": "deny", "reason": "\n".join(
+                a + "（agy は確認を尋ねずに通すことがあるため止めた。実行するならユーザーが自分で行う）" for a in agg["ask"])}
         return None  # 何も返さない。{} は agy では拒否として扱われる（1.5.29 で実測）
     if event == "PostToolUse":
         put_pending(data, agg["block"] + agg["context"] + agg["message"])

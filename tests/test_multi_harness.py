@@ -102,6 +102,11 @@ class Harness(unittest.TestCase):
         extra.mkdir(parents=True)
         (extra / ".orca-managed-home").touch()
         self.assertIn(extra, self.m.homes())
+        # 古い Orca（311C4W991 の 2026-12-05 作成のホーム）は印の名前が違う
+        linked = self.home / "orca/codex-accounts/old/home"
+        linked.mkdir(parents=True)
+        (linked / ".orca-managed-home-linked").write_text("old")
+        self.assertIn(linked, self.m.homes())
         path = extra / "AGENTS.md"
         path.write_text("manual")
         sync = self.m.Sync(True)

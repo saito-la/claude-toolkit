@@ -40,7 +40,7 @@ def homes():
     roots.extend(Path(os.environ[k]) for k in ("APPDATA", "LOCALAPPDATA") if os.getenv(k))
     found = {ACTIVE, HOME / ".codex"}
     for root in roots:
-        for marker in (root / "orca/codex-accounts").glob("*/home/.orca-managed-home"):
+        for marker in (root / "orca/codex-accounts").glob("*/home/.orca-managed-home*"):
             found.add(marker.parent)
     return sorted(found)
 
