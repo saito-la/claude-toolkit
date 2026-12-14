@@ -61,6 +61,9 @@ pj_learn = _load("pj_learn", "pj-learn.py")
 TOKEN_RE = re.compile(r"[0-9A-Za-z]+|[一-鿿぀-ヿ]{2,}")
 
 
+MAIL_REF = re.compile(r"message-id\s*:\s*<[^<>\s]+>")
+
+
 def normalize(s):
     return unicodedata.normalize("NFKC", s or "").strip().casefold()
 
@@ -306,11 +309,15 @@ def route(query):
             cache["v"] = pj_ngram.score_entries(q_norm, entries, learned)
         return cache["v"]
 
+    # メールを指す依頼は、用件の中身がメールの側にある。本文に残るのは「議事録にして」
+    # 「返信して」のような動詞だけで、その語に当たった1件へ開くと行き先を誤る。
+    # 語彙一致では開かず候補に留め、呼び出し側にメールを読ませて決めさせる。
+    mail = MAIL_REF.search(normalize(query))
     for tier in (1, 2):
         tier_paths = [p for p, (t, _) in matches.items() if t == tier]
-        if len(tier_paths) == 1:
+        if len(tier_paths) == 1 and not mail:
             return ("DIRECT", tier_paths[0])
-        if len(tier_paths) > 1:
+        if tier_paths:
             return ("CANDIDATES", rank_candidates(tier_paths, matches, scores()))
     weak_paths = [p for p, (t, _) in matches.items() if t == 3]
     if weak_paths:
