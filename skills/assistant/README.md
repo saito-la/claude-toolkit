@@ -68,6 +68,7 @@
 - `doc-remove.mjs`・`doc-migrate.mjs`：作業用の文書の行を台帳へ移し、文書から消す
 - `notes-to-doc.mjs`・`notes-remove.mjs`：Apple Notes の捕捉用のノートを作業用の文書へ移す（`features.appleNotes`）。Notes の読み書きは `lib/notes.mjs` が小さなアプレットに任せる（5.1）
 - `notice-done.mjs`：勤務先への連絡をチャットや口頭で済ませた日を `attendance-notices.csv` に残す
+- `mail-file-push.mjs`：ファイルのメール（`mailFiles`）のうち `doc` を持つものを、書き出した端末から Google ドキュメントへ写す。Outlook を読める端末と today.md を作る端末が違うときに使う
 - `mail-autopilot.mjs`：受信メールの自動処理。起動されるたびに、受信トレイの印の無い通を古い順に片付けて終わる。既定は試運転（判断だけで、メールに触らず、Chat にも送らない）で、`--live` で本番（`features.mailAutopilot`）。扱いと状態の持ち方は同ファイルの冒頭、部品は `scripts/mail/`（メールの層の Gmail と Outlook、規則の照合、判断、Chat）。返信の下書きと Claude での作業はまだ持たない
 - `open-today.mjs`：today.md を最新にして（fast-forward。追随できなければ止まる）から開く。別の端末が作った today.md を古い clone で開かないため（`docs/daily-and-update.md`「8. 別の端末で開く」）
 - `headless.mjs`：無人の入口。定期実行から init を走らせて全部終わったかを確かめる（`init`）、ロックと今日の進み具合を見る（`status`）、インスタンスと台帳のリポジトリを追随する（`sync`）。`docs/daily-and-update.md`「7. 無人の入口」
@@ -125,7 +126,7 @@ node ~/.claude/skills/assistant/scripts/auth-google.mjs .google-work.json docume
 - `calendars`（既定 空）：予定表の並び。各要素は `label`（表示名）、`credential`（calendar.readonly を持つ資格情報）、`calendarId`（既定 `primary`）。複数あれば1つの並びにまとめる
   - Google の API で読めない予定表は、別の道具が書き出したファイルで渡せる。要素を `type: "file"`・`path`（インスタンスからの相対か `~/` で始まる絶対）・`maxAgeHours`（既定 24。これより古いと警告）にする。ファイルの形と、無いときに飛ばす扱いは `scripts/lib/calendars.mjs` の冒頭。Outlook の予定表などに使う
 - `workplaceTitles`（既定 空）：予定ではなく勤務場所の記載として扱う予定の題名（完全一致）。「`<拠点> (オフィス)`」の形は挙げなくても勤務場所として扱う（`docs/design.md`「空き時間の判定」）
-- `mailFiles`（既定 空）：Gmail の API で読めないメールボックスを、別の道具が書き出したファイルで渡す。各要素は `label`・`path`（インスタンスからの相対か `~/` で始まる絶対）・`maxAgeHours`（既定 24。これより古いと警告）。ファイルの形は `scripts/lib/mail-files.mjs` の冒頭。`collect.mjs` は `candidates.json` の `mailFiles` に入れるだけで、返事待ちの照合・`evidence.mjs`・`check-today.mjs` は Gmail だけを見る。Outlook のメールなどに使う
+- `mailFiles`（既定 空）：Gmail の API で読めないメールボックスを、別の道具が書き出したファイルで渡す。各要素は `label`・`path`（インスタンスからの相対か `~/` で始まる絶対）・`maxAgeHours`（既定 24。これより古いと警告）。書き出す端末と today.md を作る端末が違うときは `doc`（Google ドキュメントでの受け渡し。書き出す端末で `mail-file-push.mjs` を流す）、返事が抜けてはならないメールボックス（部署の代表アドレス）には `cover` を足す。ファイルの形と `doc`・`cover` の書き方は `scripts/lib/mail-files.mjs` の冒頭。`collect.mjs` は `candidates.json` の `mailFiles` に入れるだけで、返事待ちの照合・`evidence.mjs`・`check-today.mjs` は Gmail だけを見る（`check-today.mjs` は `cover` の通の載せ漏れだけを見る）。Outlook のメールなどに使う
 - `gmail`（既定 なし）：Gmail。`account`（リンクの authuser に入れるアドレス）、`credential`、`sentExcludeSubjects`（送信済みから除く自動通知の件名の並び）。無ければ inbox・送信済み・返事待ちの返事を見ない
 - `ledgers.roots`（既定 `["."]`）：台帳を探す場所。`~/Projects` からの相対で、`"."` は全体
 - `ledgers.exclude`（既定 空）：`roots` の下でも読まない場所。`~/Projects` からの相対。使い手の仕事でない台帳（環境整備の積み残しなど）を外す
