@@ -16,14 +16,14 @@ instructions/tools.md「ブラウザのタブの後始末」を機械で支え�
   そのときは、自分のコマンドが AI 用 Chrome を触る印（TRACE・対象のポート番号）を持つ場合だけ自分のものとする。
   実行の時間帯はセッションをまたいで WINDOWS_DIR に記録する
 - Stop：このセッションが開いたタブのうち、まだ残っているものだけを数える。会話の記録は読まない
-- 残りがあれば decision "block" で Claude に閉じさせる。返答が隠れないよう、閉じた後に直前の
-  返答を載せ直すよう求める。同じタブの組には1回しか言わず、再入（stop_hook_active）では止めない
+- 人に見せる open は対象外。作業タブは1枚ごとに初回だけ知らせ、Codex は返答を止めない。
 - SessionStart など上記以外のイベントでは何もしない（旧版の登録が残っていても害が無い）
 """
 import glob
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -105,6 +105,17 @@ def touches_browser(tool_input, ports):
     return bool(TRACE.search(text)) or any(re.search(rf":{p}(?!\d)", text) for p in ports)
 
 
+def for_display(tool_input):
+    """人に見せる claude-chrome [--profile] open URL の単独実行だけを識別する。"""
+    cmd = tool_input.get("command") if isinstance(tool_input, dict) else tool_input
+    try:
+        args = shlex.split(cmd or "")
+    except ValueError:
+        return False
+    return (len(args) in (3, 4) and os.path.basename(args[0]) == "claude-chrome"
+            and (len(args) == 3 or args[1].startswith("--")) and args[-2] == "open")
+
+
 def overlapped(sid, start, end):
     """ほかのセッションの Bash の実行が [start, end] と重なったか。"""
     now = time.time()
@@ -131,12 +142,18 @@ def attribute(sid, pre_path):
     save(path("done", sid, w.get("id", "x")), {"sid": sid, "start": w["start"], "end": end})
     if overlapped(sid, w["start"], end) and not w.get("trace"):
         return
-    now = snapshot(chrome_ports())
     mine = load(path("mine", sid)) or {}
-    for p, ids in now.items():
-        new = [i for i in ids if i not in w["tabs"].get(p, [])]
-        if new:
-            mine[p] = sorted(set(mine.get(p, [])) | set(new))
+    added = [(str(port), t) for port in chrome_ports() for t in pages(port) or []
+             if t["id"] not in w["tabs"].get(str(port), [])]
+    # 初回起動の空タブが同時に現れても、人に見せる1枚と混同しない。
+    if w.get("display") and len({p for p, _ in added}) == 1:
+        blank = {"about:blank", "chrome://newtab/", "chrome://new-tab-page/", "edge://newtab/"}
+        if sum(t.get("url") not in blank for _, t in added) == 1:
+            return
+    if not added:
+        return
+    for p, tab in added:
+        mine[p] = sorted(set(mine.get(p, [])) | {tab["id"]})
     save(path("mine", sid), mine)
 
 
@@ -166,10 +183,14 @@ def on_stop(data, sid):
     save(path("mine", sid), alive)
     if not left:
         return
-    key = sorted(t["id"] for _, t in left)
-    if load(path("told", sid)) == key or data.get("stop_hook_active"):
+    told = set(load(path("told", sid)) or [])
+    left = [(p, t) for p, t in left if t["id"] not in told]
+    if not left or data.get("stop_hook_active"):
         return
-    save(path("told", sid), key)
+    save(path("told", sid), sorted(told.union(t["id"] for _, t in left)))
+    if data.get("agent") == "codex":
+        print(json.dumps({"systemMessage": f"AI用Chromeに未確認の作業タブが{len(left)}枚残っています。"}, ensure_ascii=False))
+        return
     lines = [f"  ポート {p}：{(t.get('title') or '')[:40]}　{(t.get('url') or '')[:80]}　(id {t['id']})" for p, t in left]
     reason = (
         "このセッションのツール呼び出しで AI 操作用の Chrome に開いたタブが残っています：\n" + "\n".join(lines)
@@ -177,7 +198,7 @@ def on_stop(data, sid):
         "（CDP の /json/close/<id>、または Target.closeTarget）。人に見せるために開いたタブは残してよい。"
         "閉じた結果そのブラウザにタブが1つも残らなければ、アプリも終了する。"
         "後始末の後の最後の発言は、tools.md「Stop フックに止められたとき」のとおり、"
-        "直前の返答を省かずに載せ直し、タブの扱いは末尾に一言だけ添える（同じ組では再度は言わない）。"
+        "直前の返答を省かずに載せ直し、タブの扱いは末尾に一言だけ添える。"
     )
     print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
 
@@ -197,6 +218,7 @@ def main():
         save(path("pre", sid, tid), {
             "sid": sid, "id": tid, "start": time.time(), "tabs": snapshot(ports),
             "trace": touches_browser(data.get("tool_input") or {}, ports),
+            "display": for_display(data.get("tool_input")),
         })
     elif event in ("PostToolUse", "PostToolUseFailure"):
         attribute(sid, path("pre", sid, tid))

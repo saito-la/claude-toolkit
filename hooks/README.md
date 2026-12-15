@@ -1,7 +1,7 @@
 # hooks
 
 作成日：2026-09-28
-改訂日：2026-12-13
+改訂日：2026-12-15
 
 Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。Google Chat への完了通知、Markdown 見出しの規約検査、相手に届く送信の検査、削除の検査、応答の言語の検査、AI 用 Chrome の残りタブの検査、pj の終了の印と、同じスクリプトを Codex CLI と Antigravity CLI（`agy`）でも動かす入口（`agent-hook.py`）を収める。
 
@@ -370,7 +370,7 @@ osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"
 - Bash の実行の前後でタブの targetId を比べ、そのあいだに現れたタブを「このセッションが開いたタブ」として記録する。コマンドの文面では絞らない。スキルの CLI（`node …/travel/…mjs` 等）や、Claude が書いて `node x.mjs` で走らせるスクリプトは、文面に Chrome を触る印を持たないため
 - 並行するほかのセッションの Bash の実行と時間が重なった呼び出しでは、どちらが開いたか分からない。そのときは、自分のコマンドが AI 用 Chrome を触る印（`claude-chrome`・`connectOverCDP`・`remote-debugging-port`・`/json/new`・`Target.createTarget`・`playwright`・`puppeteer`・対象のポート番号）を持つ場合だけ自分のものとする。実行の時間帯はセッションをまたいで `~/.cache/browser-tab-check/` に記録する（環境変数 `BROWSER_TAB_CHECK_DIR` で変えられる。1日より古い記録は捨てる）
 - Stop では、このセッションが開いたタブのうち残っているものだけを数える。ほかのセッションや人が開いたタブは数えない。会話の記録（hook の出力・CLAUDE.md・ユーザーの発言・ツールの結果）は判定に使わない
-- 残りがあれば decision "block" で、タブの一覧と後始末の決まりを Claude に返す。focus mode ではターンの最後の発言しか見えないため、後始末の後の最後の発言に直前の返答を載せ直すよう求める。同じタブの組には1回しか言わず、再入（`stop_hook_active`）では止めない
+- `claude-chrome [--プロファイル] open URL`の単独実行で人に見せた1枚と起動時の空タブは除外する。残った作業タブは各IDにつき1回だけ知らせる。Codexは件数だけを`systemMessage`で通知し、返答を止めない。他のエージェントでは従来どおり後始末と返答の再掲を求める。再入時は通知しない
 - 自動では閉じない。人に見せるために開いたタブを巻き込むため。閉じるかどうかは Claude が決める
 
 ### 経緯
