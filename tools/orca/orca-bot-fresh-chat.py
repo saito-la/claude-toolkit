@@ -8,7 +8,10 @@ INTERVAL 秒おきに呼ぶ。bot に頼まず CLI で直接切り替えるの�
 使い方（Windows は python3 を py -3 に読み替える）:
   python3 <このフォルダ>/orca-bot-fresh-chat.py              本番（launchd・タスクスケジューラが呼ぶ）
   python3 <このフォルダ>/orca-bot-fresh-chat.py --dry-run    各 bot の状態と、することを出すだけ
-  python3 <このフォルダ>/orca-bot-fresh-chat.py --install    定期実行を登録する（冪等）
+  python3 <このフォルダ>/orca-bot-fresh-chat.py --install    定期実行を登録する（冪等。登録し直す）
+  python3 <このフォルダ>/orca-bot-fresh-chat.py --ensure     Orca があり、登録が無いか正本と違うときだけ --install する
+                                                             （ai-environment の日次の同期が毎晩呼ぶ。bot を置いた端末で
+                                                             入れ忘れないように。2026-12-15、700d4m002 で1週間抜けた）
   python3 <このフォルダ>/orca-bot-fresh-chat.py --uninstall  登録を外す
 
 Windows の登録はログオン中だけ動くタスクで、pythonw で起動し、orca も窓を出さずに呼ぶ（10分おきに窓が開かないように）。
@@ -109,14 +112,11 @@ Register-ScheduledTask -TaskName '{TASK}' -Action $a -Trigger $t -Settings $s -P
     print(f'登録: タスク {TASK}（{INTERVAL} 秒おき。Home Chat が {IDLE_MIN} 分動かなければ新しくする。ログ {LOG}）')
 
 
-def install():
-    if WIN:
-        return install_windows()
-    plist = os.path.expanduser(f'~/Library/LaunchAgents/{LABEL}.plist')
-    os.makedirs(os.path.dirname(plist), exist_ok=True)
-    os.makedirs(STATE, exist_ok=True)
-    with open(plist, 'w', encoding='utf-8') as fh:
-        fh.write(f'''<?xml version="1.0" encoding="UTF-8"?>
+PLIST = os.path.expanduser(f'~/Library/LaunchAgents/{LABEL}.plist')
+
+
+def plist_text():
+    return f'''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>{LABEL}</string>
@@ -127,7 +127,16 @@ def install():
   <key>StandardOutPath</key><string>{STATE}/launchd.out.log</string>
   <key>StandardErrorPath</key><string>{STATE}/launchd.err.log</string>
 </dict></plist>
-''')
+'''
+
+
+def install():
+    if WIN:
+        return install_windows()
+    os.makedirs(os.path.dirname(PLIST), exist_ok=True)
+    os.makedirs(STATE, exist_ok=True)
+    with open(PLIST, 'w', encoding='utf-8') as fh:
+        fh.write(plist_text())
     # bootout は非同期で、外れ終わる前に bootstrap すると「Input/output error」で落ちるので、外れるのを待つ
     domain = f'gui/{os.getuid()}'
     subprocess.run(['launchctl', 'bootout', f'{domain}/{LABEL}'], capture_output=True)
@@ -135,14 +144,36 @@ def install():
         if subprocess.run(['launchctl', 'print', f'{domain}/{LABEL}'], capture_output=True).returncode != 0:
             break
         time.sleep(1)
-    subprocess.run(['launchctl', 'bootstrap', domain, plist], check=True)
+    subprocess.run(['launchctl', 'bootstrap', domain, PLIST], check=True)
     print(f'登録: {LABEL}（{INTERVAL} 秒おき。Home Chat が {IDLE_MIN} 分動かなければ新しくする）')
+
+
+def ensure():
+    # Orca の無い端末には入れない（bot が置かれない）
+    if not os.path.exists(ORCA) and not shutil.which(ORCA):
+        return
+    if WIN:
+        ok = subprocess.run(['schtasks', '/Query', '/TN', TASK], capture_output=True,
+                            creationflags=subprocess.CREATE_NO_WINDOW).returncode == 0
+    else:
+        try:
+            with open(PLIST, encoding='utf-8') as fh:
+                same = fh.read() == plist_text()
+        except OSError:
+            same = False
+        # ファイルだけ正本どおりで、読み込まれた定義が古い・外れている形も入れ直す
+        loaded = subprocess.run(['launchctl', 'print', f'gui/{os.getuid()}/{LABEL}'], capture_output=True, text=True)
+        ok = same and loaded.returncode == 0 and SELF in loaded.stdout
+    if not ok:
+        install()
 
 
 if __name__ == '__main__':
     arg = sys.argv[1] if len(sys.argv) > 1 else ''
     if arg == '--install':
         install()
+    elif arg == '--ensure':
+        ensure()
     elif arg == '--uninstall' and WIN:
         subprocess.run(['schtasks', '/Delete', '/TN', TASK, '/F'], capture_output=True)
         print(f'外した: タスク {TASK}')
