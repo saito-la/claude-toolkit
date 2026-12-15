@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from urllib.parse import unquote, urlparse
 
 WIN = os.name == 'nt'
@@ -369,6 +370,21 @@ def orca_ok():
     return subprocess.run([bash(), PJ_ORCA, '--check'], capture_output=True).returncode == 0
 
 
+def codex_sqlite_home():
+    """Codexと同じ順で状態DBの置き場を決める：config.tomlのsqlite_home、CODEX_SQLITE_HOME、CODEX_HOMEの順。
+    Orcaはアカウントごとにhomeを差し替え、sqlite_homeで共有の置き場を指すので、homeだけを見ると外れる。"""
+    home = Path(os.environ.get('CODEX_HOME') or f'{HOME}/.codex').expanduser()
+    try:
+        with open(home / 'config.toml', 'rb') as f:
+            configured = tomllib.load(f).get('sqlite_home')
+    except FileNotFoundError:
+        configured = None
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        sys.exit(f'codex の設定を読めないため停止：{home / "config.toml"}（{type(exc).__name__}）')
+    chosen = configured or os.environ.get('CODEX_SQLITE_HOME')
+    return home / Path(chosen).expanduser() if chosen else home
+
+
 def history(agent, days):
     """選んだCLIの対話履歴だけを読む。IDと起動場所を保ったままchooseの行形式に合わせる。"""
     if agent == 'claude':
@@ -376,8 +392,7 @@ def history(agent, days):
             yield s['id'], s['mtime'], s.get('cwd') or HOME, s.get('ai', ''), ' '.join(p for _, p in s['prompts'])
         return
     if agent == 'codex':
-        base = Path(os.environ.get('CODEX_HOME') or f'{HOME}/.codex')
-        db = base / 'state_5.sqlite'
+        db = codex_sqlite_home() / 'state_5.sqlite'
         sql = """select id, updated_at, cwd, title, first_user_message from threads
                  where source='cli' and archived=0 and updated_at>=?"""
     else:

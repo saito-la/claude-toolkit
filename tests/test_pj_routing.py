@@ -154,6 +154,25 @@ class Routing(unittest.TestCase):
             self.assertIn('再開',self.invoke(a))
             self.assertIn(cmd,self.script_text(self.calls('terminal create')[-1][1]))
 
+    def test_codex_sqlite_home(self):
+        # Orcaのようにhomeを差し替えても、config.tomlのsqlite_homeが指す共有の状態DBを読む
+        self.cwd = str(self.base / 'orca/workspaces/demo/closed/Books')
+        self.seed()
+        account = self.base / 'orca/codex-accounts/demo/home'
+        account.mkdir(parents=True)
+        shared = (self.base / '.codex').as_posix()
+        (account / 'config.toml').write_text(f'sqlite_home = "{shared}"' + chr(10))
+        self.assertIn('再開', self.invoke('codex', CODEX_HOME=str(account)))
+        self.assertIn('codex resume bbbb', self.script_text(self.calls('terminal create')[-1][1]))
+        (account / 'config.toml').write_text('')
+        # 受付の重複除けに掛からないよう、依頼の文を変えて試す
+        for n, extra in enumerate([{}, {'CODEX_SQLITE_HOME': shared}], 2):
+            query = QUERY.format('codex') + f'（{n}回目）'
+            if extra:
+                self.assertIn('再開', self.invoke('codex', query=query, CODEX_HOME=str(account), **extra))
+            else:
+                self.invoke('codex', query=query, CODEX_HOME=str(account), success=False)
+
     def test_legacy_continue(self):
         self.cwd = str(self.base / 'orca/workspaces/demo/closed/Books')
         self.seed()
