@@ -55,7 +55,7 @@ export const DEFAULTS = {
   meetingBriefs: [], // 会議の資料の要約の置き場（`*` を含んでよい）。当日の日付で始まる md を集める（collect.mjs）
   archiveScript: '~/.claude/scripts/archive-action-items.py',
   // 無人の入口（scripts/headless.mjs）。gmailMcp は Claude Code に登録した Gmail の MCP サーバーの名前（無ければ MCP をつながない）
-  headless: { gmailMcp: null, model: 'opus', timeoutMinutes: 55 },
+  headless: { gmailMcp: null, model: 'opus', effort: null, timeoutMinutes: 55 },
   // 受信メールの自動処理（scripts/mail-autopilot.mjs）。marks は一部だけ書けば残りは既定の名前（mail-autopilot.mjs の DEFAULT_MARKS）
   mailAutopilot: {
     mailboxes: null, // メールボックスの並び。各要素は { label, type: 'gmail', credential, account } か { label, type: 'outlook', mailctl }。rules・sinceDays・limit で個別に上書きできる

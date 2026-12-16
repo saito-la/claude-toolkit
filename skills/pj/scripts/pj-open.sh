@@ -92,13 +92,17 @@ fi
 launch_cmd="claude"
 # 専用アカウントの案件（pj_claude_home）は、起動する claude だけに CLAUDE_CONFIG_DIR を付ける。引けなければ別の
 # アカウントで黙って動かさずに止める（pj-orca.sh と同じ。依頼文は残す）
-if ! claude_env="$(pj_claude_home "$relpath")"; then
+if ! pj_claude_launch "$relpath"; then
   echo "pj-open.sh: $relpath の専用アカウントのフォルダを引けない。開かずに止めた" >&2
   [[ -n "$prompt_file" ]] && echo "pj-open.sh: 依頼文は残した: $prompt_file" >&2
   exit 3
 fi
 [[ -z "$claude_env" || "$PJ_WIN" == 1 ]] || launch_cmd="env CLAUDE_CONFIG_DIR='${claude_env//\'/}' claude"
-(( continue_session )) && launch_cmd="${launch_cmd} -c"
+if (( continue_session )); then
+  launch_cmd="${launch_cmd} -c"
+elif [[ -n "$pj_model" && "$PJ_WIN" == 0 ]]; then
+  launch_cmd="${launch_cmd} --model '$pj_model' --effort '$pj_effort'"
+fi
 if [[ -n "$prompt_file" ]]; then
   [[ -f "$prompt_file" ]] || { echo "pj-open.sh: 依頼文のファイルが無い: $prompt_file" >&2; exit 1; }
   esc_pf=${prompt_file//\"/\\\"}

@@ -123,7 +123,13 @@ keep_prompt() {
 claude_env=""
 resolve_claude_env() {  # <relpath>
   [[ "$agent" == "claude" ]] || return 0
-  claude_env="$(pj_claude_home "$1")" && return 0
+  if pj_claude_launch "$1"; then
+    if [[ -z "$resume$cont" ]]; then
+      model="${model:-$pj_model}"
+      effort="${effort:-$pj_effort}"
+    fi
+    return 0
+  fi
   claude_env=""
   echo "pj-orca.sh: $1 の専用アカウントのフォルダを引けない。開かずに止めた" >&2
   [[ -n "$prompt_file" ]] && echo "pj-orca.sh: 依頼文は残した: $prompt_file" >&2

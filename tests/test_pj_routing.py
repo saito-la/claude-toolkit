@@ -147,6 +147,22 @@ class Routing(unittest.TestCase):
             return Path(line.split("'")[1]).read_text(encoding='utf-8-sig').replace("'", "")
         return line
 
+    @unittest.skipIf(WIN, 'Mac launch settings')
+    def test_project_launch_settings(self):
+        helper = self.base / 'bin/pj-claude-home'
+        helper.write_text(chr(10).join(['#!/bin/sh', 'echo "$HOME/.claude"',
+                                        'if [ "$PJ_CLAUDE_LAUNCH" = 1 ]; then echo "opus[1m] high"; fi']))
+        helper.chmod(0o700)
+        p = subprocess.run([BASH, self.pj/'pj-orca.sh', 'demo/Books'], env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        cmd = self.script_text(self.calls('terminal create')[-1][1])
+        self.assertIn('CLAUDE_CONFIG_DIR=', cmd)
+        self.assertIn('claude --model opus[1m] --effort high', cmd.replace(chr(92), ''))
+        helper.write_text('#!/bin/sh' + chr(10) + 'echo "$HOME/.claude"')
+        p = subprocess.run([BASH, self.pj/'pj-orca.sh', 'demo/Books'], env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn('--model', self.script_text(self.calls('terminal create')[-1][1]))
+
     def test_resume(self):
         self.cwd = str(self.base / 'orca/workspaces/demo/closed/Books')
         self.seed()

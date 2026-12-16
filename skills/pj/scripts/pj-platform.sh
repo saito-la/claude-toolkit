@@ -169,6 +169,20 @@ pj_claude_home() {
   "$cmd" --project "$1"
 }
 
+# 専用設定の2行目は任意の「モデル effort」。旧来の1行だけの出力も受ける。
+pj_claude_launch() {
+  local data extra valid='^[a-zA-Z0-9][a-zA-Z0-9.-]*$'
+  claude_env="" pj_model="" pj_effort=""
+  data="$(PJ_CLAUDE_LAUNCH=1 pj_claude_home "$1")" || return 1
+  [[ -n "$data" ]] || return 0
+  {
+    IFS= read -r claude_env || return 1
+    if read -r pj_model pj_effort extra; then
+      [[ -n "$claude_env" && -z "$extra" && "${pj_model%'[1m]'}" =~ $valid && "$pj_effort" =~ $valid ]] || return 1
+    fi
+  } <<< "$data"
+}
+
 # worktree の中の git 管理外のファイル（.gitignore で外したもの）のうち、作り直せそうにないものを1行ずつ出す。
 # git worktree remove は ignored のファイルを確かめずに消すので、統合や片付けの前にこれで洗う
 # （2026-12-08、Orca の作業場に attachments/ が残っていた）。キャッシュ・依存・ビルドの出力・.DS_Store は数えない

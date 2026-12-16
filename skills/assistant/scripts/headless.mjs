@@ -3,6 +3,7 @@
  * 無人の入口。定期実行（launchd など）から朝の一式（init）を走らせ、その日の init が全部終わったかを確かめる。
  *
  *   node <エンジン>/scripts/headless.mjs init [--dry-run]   # インスタンスのフォルダで実行する。定期実行が呼ぶ
+ *   node <エンジン>/scripts/headless.mjs update [--dry-run] # 当日の無人init完了後。朝の工程と完了記録には触れない
  *   node <エンジン>/scripts/headless.mjs status             # ロックと今日の進み具合。init・update の手順が最初に流す
  *   node <エンジン>/scripts/headless.mjs sync [--dry-run]   # インスタンスと台帳のリポジトリを追随する。update の手順が流す
  *
@@ -67,10 +68,13 @@ const tilde = (p) => (fwd(p).startsWith(`${fwd(HOME)}/`) ? `~${fwd(p).slice(fwd(
 const tail = (text, n = 15) => text.trim().split('\n').slice(-n).map((l) => `    ${l}`).join('\n');
 
 const argv = process.argv.slice(2);
-const SUB = argv[0];
+const checkLaunch = argv[0] === 'check-launch';
+const SUB = argv[checkLaunch ? 1 : 0];
 const DRY = argv.includes('--dry-run');
-if (!['init', 'status', 'sync'].includes(SUB)) {
-  console.error('使い方: node headless.mjs init [--dry-run] | status | sync [--dry-run]（インスタンスのフォルダで）');
+const updating = SUB === 'update';
+if (checkLaunch ? argv.length !== 2 || !['init', 'update'].includes(SUB)
+    : !['init', 'update', 'status', 'sync'].includes(SUB) || argv.slice(1).some(arg => arg !== '--dry-run')) {
+  console.error('使い方: node headless.mjs init|update [--dry-run] | check-launch init|update | status | sync [--dry-run]');
   process.exit(2);
 }
 const INST = instance();
@@ -139,7 +143,7 @@ function takeLock() {
       if (dropStale(s)) say(`古いロックを外した（PID ${s.pid ?? '不明'} は終わっている。${s.started} から）`);
       continue;
     }
-    const owner = { pid: process.pid, started: `${localYmd()} ${clock()}`, host: hostname(), id: `${process.pid}-${Date.now()}` };
+    const owner = { task: SUB, pid: process.pid, started: `${localYmd()} ${clock()}`, host: hostname(), id: `${process.pid}-${Date.now()}` };
     writeFileSync(OWNER, JSON.stringify(owner));
     return owner;
   }
@@ -274,7 +278,10 @@ function allowedTools() {
   const dirs = new Set([join(HOME, '.claude', 'skills', 'assistant', 'scripts'), HERE]);
   const prefixes = new Set();
   for (const d of dirs) for (const form of new Set([d, fwd(d), tilde(d)])) {
-    for (const s of SCRIPTS) prefixes.add(`node ${form}/${s}.mjs`);
+    for (const s of SCRIPTS) {
+      if (updating && ['doc-done', 'doc-log', 'deadline-tasks', 'doc-2w', 'predictions'].includes(s)) continue;
+      prefixes.add(`node ${form}/${s}.mjs`);
+    }
     prefixes.add(`node ${form}/headless.mjs status`);
   }
   const sessions = CFG.features.sessions ? CFG.sessions.command : null;
@@ -300,7 +307,9 @@ const TMP_DIRS = [...new Set([tmpdir(), ...(process.platform === 'win32' ? [] : 
 
 function claudeArgs() {
   const mcp = mcpConfig();
-  return ['-p', '--model', H.model, '--output-format', 'json',
+  if (typeof H.model !== 'string' || !H.model.trim() || H.model.startsWith('-')) throw new Error('headless.model が不正');
+  if (H.effort != null && !['low', 'medium', 'high', 'xhigh', 'max'].includes(H.effort)) throw new Error('headless.effort が不正');
+  return ['-p', '--model', H.model, ...(H.effort ? ['--effort', H.effort] : []), '--output-format', 'json',
     '--strict-mcp-config', ...(mcp ? ['--mcp-config', JSON.stringify(mcp)] : []),
     // project だけを読む：インスタンスの開始時のフック（Notes の取り込みと collect）は効き、使い手の設定・フック・許可は読まない
     '--setting-sources', 'project', '--no-session-persistence', '--permission-mode', 'dontAsk',
@@ -313,10 +322,11 @@ function claudeArgs() {
 // project だけを読むセッションでは、使い手のスキル（~/.claude/skills/assistant）と AGENTS.md が読まれない（2026-11-29 に確かめた）。
 // 「init」だけでは手順に届かないので、SKILL.md の場所を書いて渡す
 const basePrompt = [
-  'init',
+  SUB,
   '',
-  `秘書の仕組みの朝の一式（init）を、無人の入口 ${join(HERE, 'headless.mjs')} から走らせている。Claude Code の組み込みの /init ではない。`,
-  `このセッションでは使い手のスキルと AGENTS.md が自動では読まれないので、最初に ${join(ENGINE, 'SKILL.md')} と、このフォルダに AGENTS.md があればそれを読み、SKILL.md の「init」のとおりに進める。無人のときの違いは ${DOC}「7. 無人の入口」。`,
+  `秘書の仕組みの${SUB}を無人の入口 ${join(HERE, 'headless.mjs')} から走らせている。Claude Code の組み込みの /init ではない。`,
+  `このセッションでは使い手のスキルと AGENTS.md が自動では読まれないので、最初に ${join(ENGINE, 'SKILL.md')} と、このフォルダに AGENTS.md があればそれを読み、SKILL.md の「${SUB}」のとおりに進める。無人のときの違いは ${DOC}「7. 無人の入口」。`,
+  ...(updating ? ['6節のupdateだけを行う。排他と同期は入口で実施済み。朝の工程の再実行、見立ての記録、画面を開く操作はしない。'] : []),
   '人に問いかけて待たない。使い手の承認が要る操作と、相手に届く操作（送信・予約送信・共有）はせず、報告に書く。',
 ];
 let PROMPT = basePrompt.join('\n');
@@ -336,7 +346,7 @@ function signalGroup(child, sig) {
 }
 
 async function runClaude(owner, args) {
-  const outFile = INST.file('data', 'headless-claude.json');
+  const outFile = INST.file('data', updating ? 'headless-update.json' : 'headless-claude.json');
   const fd = openSync(outFile, 'w');
   const child = spawn('claude', args, {
     cwd: INST.dir,
@@ -399,6 +409,7 @@ function verify(today) {
     const r = spawnSync(process.execPath, [join(HERE, `${s}.mjs`)], { cwd: INST.dir, encoding: 'utf8' });
     if (r.status !== 0) problems.push(`${s}.mjs が通らない（終了コード ${r.status}）\n${tail(`${r.stdout || ''}${r.stderr || ''}`)}`);
   }
+  if (updating) return problems;
   const st = stepsOn(today);
   for (const k of requiredSteps()) if (!st[k]) problems.push(`今日の ${STEPS[k]} --apply が最後まで通った控えが無い`);
   if (st.tasks && st['2w'] && st.tasks > st['2w']) problems.push('doc-2w.mjs を deadline-tasks.mjs より先に流した（今日足したタスクが 2w に入っていない）');
@@ -409,7 +420,7 @@ function verify(today) {
 function lockLine(s) {
   if (!s) return 'ロック：無い';
   if (insideHolder(s)) return `ロック：無人の入口が持っている（PID ${s.pid}、${s.started} から）。このセッションはその入口から起動された（無人）`;
-  if (s.live) return `ロック：無人の init が走っている（PID ${s.pid}、${s.started} から）`;
+  if (s.live) return `ロック：無人の ${s.task || 'init'} が走っている（PID ${s.pid}、${s.started} から）`;
   return `ロック：古いもの（PID ${s.pid ?? '不明'} は終わっている。${s.started} から）`;
 }
 const stepsLine = (today) => {
@@ -426,11 +437,11 @@ function statusCmd() {
   console.log(stepsLine(today));
   const t = todayState();
   console.log(describeToday(t));
-  if (insideHolder(s) && (t.tracked ? t.upstream : t.local) === today) {
+  if (insideHolder(s) && s.task !== 'update' && (t.tracked ? t.upstream : t.local) === today) {
     console.log(`→ 今日の today.md は作ってある。前の回の続きなので、today.md は作り直さず init の後半（記録用の文書へ移す・締切のタスク・2w）から進める（${DOC}「4. init の手順」）`);
   }
   if (s?.live && !insideHolder(s)) {
-    console.log('→ 無人の init が終わるまで待つ。このセッションでは init・update を進めない');
+    console.log('→ 無人の処理が終わるまで待つ。このセッションでは init・update を進めない');
     process.exit(3);
   }
 }
@@ -449,13 +460,14 @@ async function dryRun(today) {
   const s = lockState();
   console.log(`1. ${lockLine(s)} → ${!s ? '取れる' : s.live ? '別の入口が走っているので、終了コード 3 で終わる' : '外して取る'}`);
   const done = stepsOn(today).init;
-  console.log(`2. ${stepsLine(today)} → ${done ? `今日は ${done} に終わっているので、何もせず 0 で終わる` : '続ける'}`);
+  if (updating) console.log(`2. 当日のinit完了記録：${done || '未完了のため本番は停止'}`);
+  else console.log(`2. ${stepsLine(today)} → ${done ? `今日は ${done} に終わっているので、何もせず 0 で終わる` : '続ける'}`);
   console.log('3. 同期');
   const r = await syncRepos({ apply: false });
   console.log(r.lines.join('\n'));
   console.log(`   → ${r.ok ? '続ける' : 'ここで止まり、終了コード 1 で終わる'}`);
   PROMPT = withHeld(r.held);
-  if (notesOn()) {
+  if (!updating && notesOn()) {
     console.log(`4. Apple Notes の取り込み（notes-to-doc.mjs --apply、Notes を待つのは ${NOTES_TIMEOUT} 秒まで）。試運転では --apply を付けずに読むだけ流す`);
     console.log(importNotes(false));
   } else console.log('4. Apple Notes の取り込み：この設定・端末では行わない');
@@ -467,22 +479,25 @@ async function dryRun(today) {
   try { args = claudeArgs(); } catch (e) { console.log(`   ✖ コマンドを組めない：${e.message}`); args = null; }
   if (args) {
     const at = args.indexOf('--allowedTools');
-    console.log(`   claude ${args.slice(0, at).map(shq).join(' ')} --allowedTools`);
+    const safe = args.slice(0, at);
+    const mcp = safe.indexOf('--mcp-config');
+    if (mcp >= 0) safe[mcp + 1] = '<非表示>';
+    console.log(`   claude ${safe.map(shq).join(' ')} --allowedTools`);
     for (const a of args.slice(at + 1)) console.log(`       ${shq(a)}`);
   }
   console.log('   標準入力に渡す依頼文：');
   console.log(PROMPT.split('\n').map((l) => `     | ${l}`).join('\n'));
   console.log(`6. 確かめ（今の状態で判定した場合。${describeToday(todayState())}）`);
   const p = verify(today);
-  console.log(p.length ? p.map((x) => `   ✖ ${x}`).join('\n') : '   ✅ 今日の init は全部終わっている（完了を記録して 0 で終わる）');
+  console.log(p.length ? p.map((x) => `   ✖ ${x}`).join('\n') : `   ✅ ${SUB}の完了条件を満たしている`);
 }
 
-async function initCmd() {
+async function runCmd() {
   const today = localYmd();
   if (DRY) return dryRun(today);
   const owner = takeLock();
   if (owner.held) {
-    say(`別の無人の init が走っている（PID ${owner.held.pid}、${owner.held.started} から）。何もせずに終える`);
+    say(`別の無人処理 が走っている（PID ${owner.held.pid}、${owner.held.started} から）。何もせずに終える`);
     return 3;
   }
   const onSignal = (sig) => {
@@ -493,25 +508,31 @@ async function initCmd() {
   };
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGALRM']) { try { process.on(sig, () => onSignal(sig)); } catch {} }
   try {
-    say(`無人の init を始める（${CFG.name}、${tilde(INST.dir)}）`);
+    say(`無人の ${SUB} を始める（${CFG.name}、${tilde(INST.dir)}）`);
     const done = stepsOn(today).init;
-    if (done) { say(`今日の init は ${done} に終わっている。何もせずに終える`); return 0; }
+    if (updating && !done) throw new Error('今日の無人initが未完了のためupdateを中止');
+    if (!updating && done) { say(`今日の init は ${done} に終わっている。何もせずに終える`); return 0; }
     const args = claudeArgs(); // 設定の誤り（MCP サーバーが無いなど）は、同期より前に止める
     const r = await syncRepos({ apply: true });
     say(`同期\n${r.lines.join('\n')}`);
-    if (!r.ok) { say('同期できないので init を走らせずに止まる'); return 1; }
+    if (!r.ok) { say('同期できないので止まる'); return 1; }
     PROMPT = withHeld(r.held);
-    if (notesOn()) say(`Apple Notes の取り込み\n${importNotes(true)}`);
-    say(`claude（${H.model}）で init を走らせる。打ち切り ${H.timeoutMinutes} 分`);
+    if (updating && todayState().local !== today) throw new Error('今日のtoday.mdが無いためupdateを中止');
+    if (!updating && notesOn()) say(`Apple Notes の取り込み\n${importNotes(true)}`);
+    say(`claude（${H.model} / ${H.effort ?? "既定"}）で ${SUB} を走らせる。打ち切り ${H.timeoutMinutes} 分`);
     const c = await runClaude(owner, args);
     const o = c.out;
     say(`claude が終わった（終了コード ${c.code}、${c.minutes} 分${c.timedOut ? '、打ち切った' : ''}${o ? `、${o.num_turns ?? '?'} ターン${o.is_error ? '、エラー' : ''}` : ''}）`);
     console.log(o ? String(o.result ?? '').trim() : `出力を JSON として読めない: ${c.raw}`);
+    if (updating && (c.timedOut || c.code !== 0 || o?.is_error !== false || o.subtype !== 'success')) {
+      throw new Error('updateの正常終了を確認できない');
+    }
     const problems = verify(today);
     if (problems.length) {
-      say(`今日の init は終わっていない（次に呼ばれたら最初から流し直す）\n${problems.map((x) => `  ✖ ${x}`).join('\n')}`);
+      say(`今日の ${SUB} は終わっていない（次に呼ばれたら最初から流し直す）\n${problems.map((x) => `  ✖ ${x}`).join('\n')}`);
       return 1;
     }
+    if (updating) { say('updateの終了と今日のtoday.mdを確認した'); return 0; }
     markStep('init');
     say('✅ 今日の init が全部終わったことを確かめ、記録した');
     return 0;
@@ -521,9 +542,12 @@ async function initCmd() {
 }
 
 try {
-  if (SUB === 'status') statusCmd();
+  if (checkLaunch) {
+    const args = claudeArgs();
+    console.log(SUB, 'claude', ...args.slice(0, args.indexOf('--output-format')));
+  } else if (SUB === 'status') statusCmd();
   else if (SUB === 'sync') await syncCmd();
-  else process.exitCode = await initCmd();
+  else process.exitCode = await runCmd();
 } catch (e) {
   console.error(`✖ ${e.message}`);
   process.exitCode = 1;
