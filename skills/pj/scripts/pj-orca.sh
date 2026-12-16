@@ -273,7 +273,8 @@ resume_in() {
   local cmd=("$agent")
   case "$agent" in
     claude) cmd+=(--resume "$resume") ;;
-    codex) cmd+=(resume "$resume") ;;
+    # cdだけでは、履歴に残る撤去済みの作業場をCodexが選び、フックの起動に失敗する。
+    codex) cmd+=(resume "$resume" --cd .) ;;
     agy) cmd+=(--conversation "$resume"); [[ -z "$prompt_file" ]] || cmd+=(-i) ;;
   esac
   run_in "$wt" "$(launch_line "$1" "${cmd[@]}")" "$agent"

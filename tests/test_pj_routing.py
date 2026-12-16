@@ -30,7 +30,7 @@ args = sys.argv[1:]
 op = ' '.join(args[:2])
 active = os.environ.get('LIVE')
 if '--help' in args:
-    print('unsupported' if os.environ.get('UNSUPPORTED') else '--resume SESSION_ID --conversation --prompt-interactive')
+    print('SESSION_ID' if os.environ.get('UNSUPPORTED') else '--resume SESSION_ID --cd --conversation --prompt-interactive')
     sys.exit()
 if Path(sys.argv[0]).stem != 'orca':
     print(json.dumps([dict(sessionId='aaaa')] if active else []))
@@ -150,9 +150,20 @@ class Routing(unittest.TestCase):
     def test_resume(self):
         self.cwd = str(self.base / 'orca/workspaces/demo/closed/Books')
         self.seed()
-        for a,cmd in zip(AGENTS,['claude --resume aaaa','codex resume bbbb','agy --conversation cccc -i']):
+        for a,cmd in zip(AGENTS,['claude --resume aaaa','codex resume bbbb --cd .','agy --conversation cccc -i']):
             self.assertIn('再開',self.invoke(a))
-            self.assertIn(cmd,self.script_text(self.calls('terminal create')[-1][1]))
+            line = self.script_text(self.calls('terminal create')[-1][1])
+            self.assertIn(cmd, line)
+            if a == 'codex':
+                self.assertIn(str(self.root / 'Books'), line.split(cmd)[0])
+                self.assertNotIn('closed', line)
+
+    def test_codex_resume_root(self):
+        result = subprocess.run([BASH, self.pj/'pj-orca.sh', '--agent', 'codex', '--resume', 'bbbb',
+                                 '--dir', str(self.root)], env=dict(self.env, PROVIDER='codex'),
+                                capture_output=True, encoding='utf-8')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('codex resume bbbb --cd .', self.script_text(self.calls('terminal create')[-1][1]))
 
     def test_codex_sqlite_home(self):
         # Orcaのようにhomeを差し替えても、config.tomlのsqlite_homeが指す共有の状態DBを読む
