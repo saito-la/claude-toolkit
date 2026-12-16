@@ -27,7 +27,7 @@
  */
 import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { refsOf, TODO_SECTIONS, QUICK, INBOX, DRAFTS, FORECAST, canonSection } from './today-refs.mjs';
-import { parseForecast, REASON_KINDS } from './lib/forecast.mjs';
+import { itemNumbers, parseForecast, REASON_KINDS } from './lib/forecast.mjs';
 import { instance, PROJECTS } from './lib/instance.mjs';
 import { accessToken as tokenOf } from './lib/google.mjs';
 import { header, myAddresses, kindOf } from './lib/gmail-kind.mjs';
@@ -252,6 +252,40 @@ try {
     if (nums.has(n)) flag(it, `番号 ${n} が ${nums.get(n).line}行と重なる（番号は節をまたいで通しで一意にする）`);
     else nums.set(n, it);
   }
+  // 項目名に加えて、直下の箇条も着手順の照合と案件の見直しに使う。
+  const itemBody = (it) => {
+    let end = it.line;
+    while (end < lines.length && /^\s+(-|\d+\.) /.test(lines[end])) end++;
+    return lines.slice(it.line - 1, end).join('\n');
+  };
+  const timesOf = (text) => [...text.matchAll(/(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)/g)].map(([time]) => time.padStart(5, '0'));
+  const indexes = ['今日の予定', '直近の締切', '先の締切', '予定の重なり', '他人ボール', '今日着手する', '意識しておく案件'];
+  for (const it of items.filter((x) => indexes.some((s) => x.section.startsWith(s)))) {
+    const refs = new Set(itemNumbers(it.text));
+    for (const n of refs) if (!nums.has(n)) flag(it, '（No.' + n + '）に当たる項目が今日の一覧に無い');
+    // 同じ予定から指す複数の項目に開始時刻もあれば、同じ節の中で分かれた準備も拾う。
+    if (!it.section.startsWith('今日の予定') || refs.size < 2) continue;
+    const start = timesOf(it.text)[0];
+    const matches = [...refs].filter((n) => nums.has(n) && timesOf(itemBody(nums.get(n))).includes(start));
+    if (matches.length > 1) console.log('ℹ ' + it.line + '行の予定と開始時刻が一致（No.' + matches.join('・') + '）。同じ案件なら1項目にまとめる');
+  }
+  // 相手と時刻だけでは同一案件とは限らない。節をまたぐ候補だけを示し、自動でまとめない。
+  const meetings = new Map();
+  for (const it of nums.values()) {
+    const body = stripLinks(itemBody(it)).normalize('NFKC');
+    const names = [...body.matchAll(/(?:[一-龥々ァ-ヶーA-Za-z]{1,20}(?=\s*(?:さん|先生|様))|[\w.+-]+@[\w.-]+\.\w+)/g)];
+    const times = timesOf(body);
+    for (const [who] of names) for (const time of times) {
+      const key = who + ' ' + time;
+      if (!meetings.has(key)) meetings.set(key, new Set());
+      meetings.get(key).add(it);
+    }
+  }
+  for (const group of meetings.values()) {
+    if (new Set([...group].map((it) => it.section)).size < 2) continue;
+    const where = [...group].map((it) => it.line + '行（' + it.section + '）').join('・');
+    console.log('ℹ ' + where + 'で相手と時刻が一致。同じ案件なら1項目にまとめる');
+  }
   // 同じ出所（台帳の行・Gmail の通）を2つの項目に書かない。二重表記になり、片方だけが直されてずれる
   const keyOwner = new Map();
   for (const it of todoItems) {
@@ -341,16 +375,18 @@ try {
     }
   }
 
-  // Plan:（使い手が朝に書いた今日の並び）があれば「今日着手する」の節に原文のまま置く（design.md「使い手が付けた今日の順」）
+  // 「今日着手する」が番号で指した項目も Plan: の照合に含める。
   try {
     const plan = JSON.parse(readFileSync(INST.file('data', 'candidates.json'), 'utf8')).kyo?.plan;
     if (plan?.found) {
       const at = lines.findIndex((l) => l.startsWith('## ') && l.slice(3).trim().startsWith('今日着手する'));
-      if (at === -1) problems.push(`  作業用の文書に Plan: が ${plan.lines.length} 行あるのに、「今日着手する」の節が無い。使い手の言葉のまま置き、各行に該当する台帳の印かメールのリンクを添える`);
+      if (at === -1) problems.push('  作業用の文書に Plan: があるのに、「今日着手する」の節が無い。使い手の順に項目を番号で指す');
       else {
         let end = at + 1;
         while (end < lines.length && !lines[end].startsWith('## ')) end++;
-        const body = lines.slice(at + 1, end).join('\n');
+        const entries = lines.slice(at + 1, end);
+        const targets = entries.flatMap(itemNumbers).map((n) => nums.get(n)).filter(Boolean);
+        const body = [...entries, ...targets.map(itemBody)].join('\n');
         for (const t of plan.lines) if (!body.includes(t.slice(0, 12))) problems.push(`  「今日着手する」に Plan: の行が無い: ${t.slice(0, 30)}`);
       }
     }
@@ -367,7 +403,12 @@ try {
         if (g.length > LAY.forecastMax) problems.push(`  「${FORECAST}」の${group === 'start' ? '着手する見込み' : '決めておくこと'}が ${g.length} 件で上限 ${LAY.forecastMax} 件を超えている`);
       }
       if (!fc.items.some((x) => x.group === 'start')) problems.push(`  「${FORECAST}」に着手する見込みの項目が無い`);
+      const forecastLines = new Map();
       for (const x of fc.items) {
+        for (const n of new Set(x.nums)) {
+          if (forecastLines.has(n)) console.log('ℹ 見立ての' + forecastLines.get(n) + '行と' + x.line + '行は同じ番号（No.' + n + '）を指す。1行にまとめる');
+          else forecastLines.set(n, x.line);
+        }
         if (!x.kind) flag(at(x), '理由［種類］： が無い。種類は ' + REASON_KINDS.join('・'));
         else if (!REASON_KINDS.includes(x.kind)) flag(at(x), `理由の種類「${x.kind}」は決まりに無い。${REASON_KINDS.join('・')} のどれか`);
         for (const n of x.nums) if (!nums.has(n)) flag(at(x), `（No.${n}）に当たる項目が今日の一覧に無い`);

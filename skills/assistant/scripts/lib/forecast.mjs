@@ -18,6 +18,11 @@ export const REASON_KINDS = ['最優先', '締切', '期限超過', '予定直�
 
 const ITEM_RE = /^(\d+\.|-)\s+(.*)$/;
 
+/** 見立て・着手順・締切などから今日の一覧を指す番号。 */
+export function itemNumbers(text) {
+  return [...text.matchAll(/（No\.(\d+(?:[・、,]\d+)*)）/g)].flatMap((m) => m[1].split(/[・、,]/).map(Number));
+}
+
 /** today.md の全行から、見立ての節を読む。{ found, heading, line, items:[{group,line,text,kind,nums}] } */
 export function parseForecast(lines, forecastTitle = '今日の見立て') {
   const at = lines.findIndex((l) => l.startsWith('## ') && l.slice(3).trim().startsWith(forecastTitle));
@@ -34,7 +39,7 @@ export function parseForecast(lines, forecastTitle = '今日の見立て') {
     items.push({
       group, line: i + 1, text: body,
       kind: (body.match(/理由［([^］]+)］/) || [])[1] || null,
-      nums: [...body.matchAll(/（No\.(\d+(?:[・、,]\d+)*)）/g)].flatMap((m) => m[1].split(/[・、,]/).map(Number)),
+      nums: itemNumbers(body),
     });
   }
   return { found: true, line: at + 1, items };

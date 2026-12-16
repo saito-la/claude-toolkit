@@ -19,7 +19,7 @@ import { execFileSync, execSync } from 'child_process';
 import { basename, join } from 'path';
 import { instance, requireFeature, PROJECTS } from './lib/instance.mjs';
 import { refsOf, projectOf, TODO_SECTIONS, canonSection, FORECAST } from './today-refs.mjs';
-import { parseForecast, numberedItems, REASON_KINDS } from './lib/forecast.mjs';
+import { parseForecast, numberedItems, itemNumbers, REASON_KINDS } from './lib/forecast.mjs';
 import { appendRows, readRows } from './lib/csv.mjs';
 
 const INST = instance();
@@ -191,8 +191,14 @@ function goldOf(ymd, threadOf) {
   const lines = text.split('\n');
   const at = lines.findIndex((l) => l.startsWith('## ') && l.slice(3).trim().startsWith('今日着手する'));
   if (at === -1) return fromPlan();
+  const byNo = new Map(numberedItems(lines, canonSection, TODO_SECTIONS).map((i) => [i.n, i.text]));
   const items = [];
-  for (let i = at + 1; i < lines.length && !lines[i].startsWith('## '); i++) if (/^(\d+\.|-)\s/.test(lines[i])) items.push({ text: stripLinks(lines[i].replace(/^(\d+\.|-)\s+/, '')), keys: keysOf(lines[i], threadOf) });
+  for (let i = at + 1; i < lines.length && !lines[i].startsWith('## '); i++) {
+    if (!/^(\d+\.|-)\s/.test(lines[i])) continue;
+    const body = lines[i].replace(/^(\d+\.|-)\s+/, '');
+    const targets = itemNumbers(body).map((n) => byNo.get(n)).filter(Boolean);
+    for (const t of targets.length ? targets : [body]) items.push({ text: stripLinks(t), keys: keysOf(t, threadOf) });
+  }
   return items.length ? items : fromPlan();
 }
 

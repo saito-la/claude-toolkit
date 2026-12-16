@@ -13,8 +13,7 @@
  *
  * 足すもの：
  *   - 「直近の締切」「先の締切」の行
- *   - 「やること」「2分で済むこと」の項目のうち、参照する台帳の行に外部の期日があるもの（data/candidates.json の ledgers.upcoming）。
- *     締切の節は「やること」と重なる行を載せないので、優先度が上がって「やること」へ移った期日もここで拾う
+ *   - 番号付きの項目が参照する台帳の外部の期日（data/candidates.json の ledgers.upcoming）。締切の節からの番号参照は重ねて数えない
  *   - 同じ期日・同じ台帳の行のタスクが既にあれば足さない（完了済みも含む。使い手が予定表で完了にしたものを戻さない）
  * 完了にするもの：
  *   - このスクリプトが作ったタスク（notes に assistant-key の行がある）のうち、today.md のどの節からも参照が消えたもの。
@@ -32,6 +31,7 @@
 import { readFileSync, existsSync } from 'fs';
 import { instance } from './lib/instance.mjs';
 import { refsOf, TODO_SECTIONS, canonSection } from './today-refs.mjs';
+import { itemNumbers, numberedItems } from './lib/forecast.mjs';
 import { tasksToken, findList, listTasks, insertTask, completeTask, reopenTask, dueOf, keyOf, KEY_PREFIX } from './lib/tasks.mjs';
 import { markStep } from './lib/steps.mjs';
 
@@ -89,8 +89,10 @@ const add = (w) => {
 };
 const liveKeys = new Set(); // today.md のどこかが指している鍵
 const refPaths = new Set(); // today.md のどこかが指している台帳
+const lines = text.split('\n');
+const byNo = new Map(numberedItems(lines, canonSection, TODO_SECTIONS).map((i) => [i.n, lines[i.line - 1]]));
 let section = '';
-for (const line of text.split('\n')) {
+for (const line of lines) {
   const h = line.match(/^## (.+)$/);
   if (h) { section = canonSection(h[1].trim()); continue; }
   const refs = refsOf(line);
@@ -106,9 +108,19 @@ for (const line of text.split('\n')) {
   // 「- 11/12（木）正午 — 〇〇を出す [台帳](pj://…)」
   const m = line.match(/^- (\d{1,2})\/(\d{1,2})（[^）]*）\s*([^—]*?)\s*—\s*(.+)$/);
   if (!m) continue;
+  const md = `${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  // 番号だけの締切は、台帳から既に拾う期日を除き、参照先の項目名で登録する。
+  const target = m[4].trim();
+  if (/^（No\.\d+）$/.test(target)) {
+    const row = byNo.get(itemNumbers(target)[0]);
+    if (!row) throw new Error('締切の参照先が無い: ' + target);
+    const sources = refsOf(row);
+    if (sources.some((r) => dueOfLine?.get(r.path + ':' + r.n)?.slice(5) === md)) continue;
+    if (!dueOfLine && sources.length) continue;
+    m[4] = titleOfTodo(row);
+  }
   const ref = refs[0];
   // 台帳に年付きで書いた期日があればその年を採る（半年より先の M/D を前の年に読まないため）
-  const md = `${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
   const fromLedger = ref && dueOfLine?.get(`${ref.path}:${ref.n}`);
   const due = fromLedger?.slice(5) === md ? fromLedger : ymdOf(+m[1], +m[2]);
   const action = clean(m[4]);
