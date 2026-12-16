@@ -22,9 +22,8 @@
 # Orca を Claude Code の中から起動すると、Orca とその端末が CLAUDE_CODE_CHILD_SESSION を
 # 受け継ぎ、開いた claude が記録を残さないため。端末のシェルは pwsh（無ければ Windows PowerShell）。
 #
-# --model・--effort は --agent codex のときだけ使い、codex のモデルの実名（gpt-6.2-sol など。系統名の sol の
-# ままでは codex が断る）と reasoning effort を渡す。最上位は Orca のエージェント起動へ、下位フォルダは端末の
-# `codex -m <実名> -c model_reasoning_effort=<段階>` へ渡す。省けば codex の既定で起動する。
+# Claude・Codexの新規起動には --model・--effort を渡せる。Macでは --agent-home で
+# その起動だけ設定の置き場を選べる。専用アカウントの案件は別の置き場を受け付けない。
 #
 # --request は pj に打った原文。行き先の名前だけでなく用件を含んでいれば、振り分けの1行を
 # 付けて最初の指示として渡す（判定は pj-router.py request。開いた先で用件を打ち直さないため）。
@@ -72,12 +71,13 @@ fi
 # 終了の印のある作業場（wt-finish.sh が置く）を、開くついでに裏で閉じる。起動を待たせない
 ( python3 "$SCRIPT_DIR/wt-sweep.py" >/dev/null 2>&1 & ) 2>/dev/null
 
-relpath="" agent="claude" model="" effort="" prompt_file="" request="" resume="" dir="" focus="" match="" cont=""
+relpath="" agent="claude" model="" effort="" agent_home="" prompt_file="" request="" resume="" dir="" focus="" match="" cont=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --agent) agent="${2:-}"; shift 2 ;;
     --model) model="${2:-}"; shift 2 ;;
     --effort) effort="${2:-}"; shift 2 ;;
+    --agent-home) agent_home="${2:-}"; shift 2 ;;
     --prompt-file) prompt_file="${2:-}"; shift 2 ;;
     --request) request="${2:-}"; shift 2 ;;
     --resume) resume="${2:-}"; shift 2 ;;
@@ -91,7 +91,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$agent" == "claude" || "$agent" == "codex" || "$agent" == "agy" ]] || { echo "pj-orca.sh: --agent は claude / codex / agy" >&2; exit 2; }
 [[ "$agent" == claude || -z "$focus" ]] || { echo "この操作には共通受付が必要" >&2; exit 2; }
-[[ -z "$model$effort" || "$agent" == "codex" ]] || { echo "pj-orca.sh: --model・--effort は --agent codex のときだけ" >&2; exit 2; }
+[[ -z "$model$effort$agent_home" || ( "$agent" != agy && -z "$resume$focus$cont" ) ]] || { echo "Claude・Codexの新規起動だけ指定できます" >&2; exit 2; }
+[[ -z "$agent_home" || ( "$PJ_WIN" == 0 && "$agent_home" == /* && -d "$agent_home" ) ]] || { echo "設定の置き場が不正です" >&2; exit 2; }
 [[ -z "$prompt_file" || -f "$prompt_file" ]] || { echo "pj-orca.sh: 依頼文のファイルが無い: $prompt_file" >&2; exit 2; }
 [[ -z "$resume" || -n "$dir" ]] || { echo "pj-orca.sh: --resume には --dir が要る" >&2; exit 2; }
 [[ -n "$relpath" || -n "$resume" || -n "$focus" || -n "$cont" ]] || { echo "pj-orca.sh: <relpath>・--resume・--continue・--focus のどれかが要る" >&2; exit 2; }
@@ -138,6 +139,7 @@ launch_line() {  # <dir> <program> [args...]
     # 専用アカウントの案件（pj_claude_home）は、起動する claude だけに CLAUDE_CONFIG_DIR を付ける。Orca の claude 関数は、
     # 端末で自分で付けた CLAUDE_CONFIG_DIR を選択（selected-host）より優先する
     local envp=""; [[ "$prog" == claude && -n "$claude_env" ]] && envp="CLAUDE_CONFIG_DIR=$(printf %q "$claude_env") "
+    [[ "$prog" == codex && -n "$agent_home" ]] && envp="CODEX_HOME=$(printf %q "$agent_home") "
     local line="${d:+cd $(printf %q "$d") && }${envp}$prog"
     local a; for a in "$@"; do line+=" $(printf %q "$a")"; done
     [[ -n "$keep" ]] && line+="$(printf ' "$(cat %q; rm -f %q)"' "$keep" "$keep")"
@@ -297,6 +299,10 @@ fi
 relpath="${relpath#/}"; relpath="${relpath%/}"
 d="$PROJECTS/$relpath"
 resolve_claude_env "$relpath"
+if [[ "$agent" == claude && -n "$agent_home" ]]; then
+  [[ -z "$claude_env" || "$claude_env" -ef "$agent_home" ]] || { echo "案件の専用設定と矛盾します" >&2; exit 3; }
+  claude_env="$agent_home"
+fi
 root="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || { echo "pj-orca.sh: git リポジトリではない: $d" >&2; exit 1; }
 sub="$(git -C "$d" rev-parse --show-prefix 2>/dev/null)"; sub="${sub%/}"
 name="$(basename "$relpath")-$(date +%m%d-%H%M%S)"
@@ -386,7 +392,7 @@ if [[ -n "$request" ]]; then
 fi
 
 # 専用アカウントの案件は、Orca の agent 起動（選択に従う）ではなく端末の起動に CLAUDE_CONFIG_DIR を付ける
-if [[ -z "$sub" && -z "$claude_env" && "$agent" != agy ]] && (( ! PJ_WIN )); then
+if [[ -z "$sub" && -z "$claude_env$agent_home" && "$agent" != agy && ( -z "$effort" || -n "$model" ) ]] && (( ! PJ_WIN )); then
   args=(--agent "$agent" --surface terminal)
   [[ -n "$model" ]] && args+=(--model "$model")
   [[ -n "$effort" ]] && args+=(--effort "$effort")
@@ -396,8 +402,13 @@ else
   open_workspace
   agent_args=()
   [[ "$agent" == agy && -n "$prompt_file" ]] && agent_args+=(-i)
-  [[ -n "$model" ]] && agent_args+=(-m "$model")
-  [[ -n "$effort" ]] && agent_args+=(-c "model_reasoning_effort=$effort")
+  if [[ "$agent" == claude ]]; then
+    [[ -n "$model" ]] && agent_args+=(--model "$model")
+    [[ -n "$effort" ]] && agent_args+=(--effort "$effort")
+  else
+    [[ -n "$model" ]] && agent_args+=(-m "$model")
+    [[ -n "$effort" ]] && agent_args+=(-c "model_reasoning_effort=$effort")
+  fi
   run_in "$wt" "$(launch_line "$(pj_posix "$wt")${sub:+/$sub}" "$agent" ${agent_args[@]+"${agent_args[@]}"})" "$agent" || exit 1
 fi
 done_msg "→ $relpath を Orca の作業場 $name で起動しました${model:+（$agent $model${effort:+/$effort}）}$base_note"

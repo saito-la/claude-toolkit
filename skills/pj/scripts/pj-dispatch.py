@@ -508,16 +508,15 @@ def deliver(handle, text):
     subprocess.run([orca_bin(), 'terminal', 'switch', '--terminal', handle], capture_output=True)
 
 
-def launch(agent, rel, sid, cwd, text, cx, model):
+def launch(agent, rel, sid, cwd, text, options):
     cmd = [bash(), PJ_ORCA, '--agent', agent]
     if sid:
         cmd += ['--resume', sid, '--dir', cwd if os.path.isdir(cwd) else project_of(cwd)]
     else:
         cmd.append(rel)
-        if cx and cx[0]:
-            cmd += ['--model', model(cx[0])]
-        if cx and cx[1]:
-            cmd += ['--effort', cx[1]]
+        for key, value in zip(('--model', '--effort', '--agent-home'), options):
+            if value:
+                cmd += [key, value]
     if text:
         fd, path = tempfile.mkstemp(prefix='pj-request.')
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
@@ -560,7 +559,9 @@ def dispatch(args, query, rel, agent, text, reserve, policy):
                     sys.exit('稼働中の作業場に対応する履歴が未確定のため停止')
     handle = destination(pick, dirs, active, agent) if pick else None
     sid = pick[0] if pick else None
-    print('再利用' if handle else '再開' if sid else '新規', rel, agent, handle or sid or '', flush=True)
+    options = () if sid else policy.launch_options(args, rel, agent, query)
+    print('再利用' if handle else '再開' if sid else '新規', rel, agent, handle or sid or '',
+          *(v for v in options[:2] if v), flush=True)
     if args.dry_run:
         return
     if not orca_ok():
@@ -576,10 +577,19 @@ def dispatch(args, query, rel, agent, text, reserve, policy):
     if handle:
         deliver(handle, text)
     else:
-        launch(agent, rel, sid, dirs[sid] if sid else None, text, codex_of(query, agent) if agent == 'codex' else None, policy.model)
+        launch(agent, rel, sid, dirs[sid] if sid else None, text, options)
 
 
 class Policy:
+    def select_agent(self, args, rel, query, text, requested):
+        return requested or 'claude'
+
+    def launch_options(self, args, rel, agent, query):
+        if agent != 'codex':
+            return ()
+        family, effort = codex_of(query, agent)
+        return (self.model(family) if family else None, effort)
+
     def fixed_target(self, query):
         return None
 
@@ -640,6 +650,8 @@ def go(args, policy=None):
     policy.prepare(args, rel, query)
     body = Path(args.prompt_file).read_text(encoding='utf-8-sig') if args.prompt_file else None
     text = r.request_text(query, rel, body)
+    requested = agent if args.agent or provider else None
+    agent = policy.select_agent(args, rel, query, text, requested)
     if args.dry_run:
         return dispatch(args, query, rel, agent, text, None, policy)
     # 同じ受付の別経路も直列化。送信前に記録し、結果不明のまま再送しない。
@@ -650,7 +662,7 @@ def go(args, policy=None):
         return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
 
     key = digest(['query', r.normalize(query), bool(args.new or NEW_RE.search(query)), args.latest,
-                  [agent, body] if query == rel else None])
+                  [requested, body] if query == rel else None])
     rid = digest(['id', args.request_id]) if args.request_id else key
     # 排他用の接続を分け、受付記録を確定してから起動する。異常終了時もOSが解放する。
     with closing(sqlite3.connect(state / 'dispatch-lock.sqlite', timeout=120)) as lock, closing(

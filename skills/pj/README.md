@@ -119,6 +119,8 @@ related: [紛らわしい近傍プロジェクトの relpath]
 
 ## 5. 依頼文の受け渡し
 
+個人用の受付は`Policy.select_agent`で依頼先を選べる。`Policy.launch_options`は新規起動だけで呼び、モデル・推論の強さ・任意の設定ディレクトリを返す。Macの`pj-orca.sh --agent-home`はその端末で起動するClaudeの`CLAUDE_CONFIG_DIR`かCodexの`CODEX_HOME`に適用する。プロジェクト専用のClaude設定と矛盾する指定は停止する。
+
 - 起動句で指定した行き先は本文の語より先に解決する。`pj-router.py request`が用件だけに振り分け済みの印を付ける。名前だけなら何も渡さない。
 - `pj-go.sh`と`pj-open.sh`の受付は[共通受付](#共通受付)を参照。
 - `--prompt-file` の文は、シェルや AppleScript の文字列に埋め込まず、起動するシェルが読む。日本語と引用符の崩れを避けるため
