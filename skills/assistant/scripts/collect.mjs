@@ -1231,7 +1231,7 @@ const [dayEvents, upcomingRaw, conflicts, gmail, sent, waiting, attendanceNotice
   fetchLedgerGmail(LEDGER_PATHS),
 ]);
 const reminders = await buildReminders(waiting, sent, today);
-const mailFiles = CFG.mailFiles.map((m) => { const w = []; const r = readMailFile(m, w); w.forEach((x) => warn(x)); return r; });
+const mailFiles = await Promise.all(CFG.mailFiles.map(async (m) => { const w = []; const r = await readMailFile(m, w); w.forEach((x) => warn(x)); return r; }));
 const events = [...dayEvents];
 // 明日以降の実予定。準備の要る予定（講義・発表）に台帳の行があるか、「日程を決める」「アポを取る」項目が既に
 // カレンダーに入っていないかを照らすために使う（docs/design.md「1件ずつの完了確認」）
@@ -1340,7 +1340,7 @@ if (STDOUT) {
   console.log(`   Gmail inbox : ${gmail.found ? `${gmail.messages.length} 件（概算 ${gmail.resultSizeEstimate ?? '不明'}）` : '未取得'}`);
   console.log(`   下書き      : ${drafts.found ? `宛先のある ${drafts.items.length} 件（宛先なし ${drafts.noRecipient} 件は除く）。mailState の threadId で受信トレイ・予約送信と突き合わせ、「受信トレイ」「下書き」の節を分ける` : '未取得'}`);
   console.log(`   送信済み    : ${sent.found ? `直近 ${SENT_DAYS} 日 ${sent.messages.length} 件${sent.messages.length >= SENT_MAX ? '（上限で切れている）' : ''}（予約送信を含む）。today.md の各項目を1件ずつ照らす` : '未取得'}`);
-  for (const m of mailFiles) console.log(`   ${vpad(`${m.label} 受信`, 12)}: ${m.found ? `${m.inbox.messages.length} 通（受信トレイ ${m.inbox.total ?? '不明'} 通、未読 ${m.inbox.messages.filter((x) => x.unread).length}）/ 送信済み 直近 ${m.sent.days} 日 ${m.sent.messages.length} 通。mailFiles を Gmail と同じく照らす` : '未取得'}`);
+  for (const m of mailFiles) console.log(`   ${vpad(`${m.label} 受信`, 12)}: ${m.found ? `${m.inbox.messages.length} 通（受信トレイ ${m.inbox.total ?? '不明'} 通、未読 ${m.inbox.messages.filter((x) => x.unread).length}）/ 送信済み 直近 ${m.sent.days} 日 ${m.sent.messages.length} 通。mailFiles を Gmail と同じく照らす${m.pending ? `。返事の抜けを止める通 ${m.pending.length} 通（pending。すべて today.md に載せる）` : ''}` : '未取得'}`);
   if (reminders.length) console.log(`   督促が要る  : ${reminders.length} 件（返事待ちが ${REMIND_DAYS} 日を超えた。docs/design.md「督促の扱い」。下書き済み ${reminders.filter((r) => r.draftIds.length).length} 件）`);
   const answered = waiting.items.filter((w) => w.replies?.length).length;
   console.log(`   返事待ち    : ${waiting.items.length} 件${waiting.checked ? ` / うち返事あり ${answered} 件` : '（Gmail 未照会）'}`);

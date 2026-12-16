@@ -22,6 +22,9 @@
  *   6. 台帳の未処理行が引く Gmail の受信のうち、受信トレイに残っていて使い手宛（To）に届いてその後同じスレッドで使い手が送っていないもの
  *      （candidates.json の ledgers.ballReturned）が、today.md のどこかで参照されているか。期限の無い行が
  *      受信トレイ（台帳に行があるので通としては書かない）からも「やること」（期限が無いので上がらない）からも落ちるのを止める
+ *   8. 返事が抜けてはならないメールボックス（設定の mailFiles の cover。部署の代表アドレス）の、まだ誰も返していない通
+ *      （candidates.json の mailFiles の各 pending。lib/mail-files.mjs の pendingOf）が、today.md のどこかでリンクされているか。
+ *      ファイルのメールが読めなかった（found: false）ときも止める。読めないまま「抜けは無い」と通さないため
  * 送信がスレッドの外（別の件名・口頭）で行われた場合は拾えない。機械で通っても完了確認の代わりにはならない。
  * 問題があれば終了コード1を返す。
  */
@@ -31,6 +34,7 @@ import { itemNumbers, parseForecast, REASON_KINDS } from './lib/forecast.mjs';
 import { instance, PROJECTS } from './lib/instance.mjs';
 import { accessToken as tokenOf } from './lib/google.mjs';
 import { header, myAddresses, kindOf } from './lib/gmail-kind.mjs';
+import { mentions } from './lib/mail-files.mjs';
 
 const INST = instance();
 const target = process.argv.slice(2).find((a) => !a.startsWith('--')) || INST.file('today.md');
@@ -193,6 +197,15 @@ try {
     if (seen.has(key) || told.has(key)) continue;
     told.add(key);
     problems.push(`  返していない受信（${b.mail.from.replace(/<.*>/, '').replace(/"/g, '').trim()}「${b.mail.subject.slice(0, 24)}」）を引く行が today.md に無い: ${b.path} ${b.line}行 ${b.text.replace(/\*\*/g, '').slice(0, 40)}`);
+  }
+  // 8. 返事が抜けてはならないメールボックスの通（cover）。読めなかったメールボックスも止める
+  const whole = lines.join('\n');
+  for (const cfg of INST.cfg.mailFiles.filter((m) => m.cover)) {
+    const f = (cand.mailFiles || []).find((m) => m.label === cfg.label);
+    if (!f?.found) { problems.push(`  ${cfg.label} のメールを読めていない（collect.mjs の警告）。返事の抜けを点検できないので、書き出しと受け渡しを直してから作り直す`); continue; }
+    for (const m of f.pending || []) {
+      if (!mentions(whole, m)) problems.push(`  ${cfg.label} 宛でまだ誰も返していない通が today.md に無い: ${m.date} ${(m.from || '').slice(0, 16)}「${(m.subject || '').slice(0, 30)}」 ${m.link}`);
+    }
   }
 } catch (e) { notes.push(`candidates.json を読めず、期限の漏れを点検していない: ${e.message}`); }
 
