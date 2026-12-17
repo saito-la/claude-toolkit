@@ -150,9 +150,9 @@ async function runMailbox(mb, summary) {
   const csv = join(D, 'dry-run.csv');
   if (!LIVE && !existsSync(csv)) writeFileSync(csv, '﻿判断日時,受信,差出人,件名,規則,扱い,迷い,問い,一言,理由,機微,期限,秒\n');
 
-  const all = await mail.listUnmarked({ sinceDays: SINCE, limit: LIMIT + Object.keys(seen).length });
-  const list = all.filter((m) => !seen[m.id]).slice(0, LIMIT);
-  console.log(`${mb.label}（${LIVE ? '本番' : '試運転'}）：受信トレイの印の無い通 ${all.length} 件のうち ${list.length} 件を扱う（${SINCE} 日以内）`);
+  const list = await mail.listUnmarked({ sinceDays: SINCE, limit: LIMIT, skip: new Set(Object.keys(seen)) });
+  const total = list.candidates ?? list.length;
+  console.log(`${mb.label}（${LIVE ? '本番' : '試運転'}）：受信トレイの印の無い通 ${total} 件のうち ${list.length} 件を扱う（${SINCE} 日以内${LIVE ? '' : '、試運転で判断済みの通を除く'}）`);
 
   const candidates = new Map(); // アーカイブしてよさそうな形 → { rule, count, example }
   const mark = async (id, name) => { if (LIVE) await mail.mark(id, name); };

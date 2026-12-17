@@ -1,7 +1,8 @@
 /**
  * メールの層の Gmail の実装。mail-autopilot.mjs はこの形の操作だけを使い、Outlook の実装（outlook.mjs）と差し替えられる。
  *
- *   listUnmarked({ sinceDays, limit })  受信トレイの、印の無い通（古い順）。{ id, conversation, from, to, cc, subject, received, unread }
+ *   listUnmarked({ sinceDays, limit, skip })  受信トレイの、印の無い通（古い順に limit 件）。{ id, conversation, from, to, cc, subject, received, unread }。
+ *                                      skip（ID の Set）の通は見出しも取らずに飛ばす。配列の candidates に、印も skip も無い通の数
  *   read(id)                            上に本文 body と添付の名前 attachments を足したもの
  *   mark(id, name)                      印を付ける。Gmail ではラベル。無ければ作る
  *   archive(id)                         受信トレイから外す（未読のまま）
@@ -58,26 +59,42 @@ export async function openGmail({ credential, account, marks }) {
     self,
     link: (id) => `https://mail.google.com/mail/u/${encodeURIComponent(account || 0)}/#all/${id}`,
 
-    async listUnmarked({ sinceDays = 14, limit = 20 } = {}) {
-      const ids = [];
-      let pageToken;
-      do {
-        const r = await call('messages', { query: { q: `in:inbox newer_than:${sinceDays}d`, maxResults: 100, ...(pageToken ? { pageToken } : {}) } });
-        ids.push(...(r.messages || []).map((m) => m.id));
-        pageToken = r.nextPageToken;
-      } while (pageToken && ids.length < 1000);
-      const skip = await markIds();
+    // 見出しを1通ずつ取るのは遅い（HOSPnet の端末で、私用の受信トレイの 14 日分に約5分かかった）。取るのは、印の付いた通・skip の通・
+    // 使い手が送った通を ID の段で除いた残りを、古い方から limit 件そろうまでだけにする。除き方は ID の一覧（安い）で行い、
+    // 名前の検索式（label: の書き方が入れ子のラベルで揺れる）に頼らない。見出しを見ての除外も残す（ID の段で漏れたとき用）
+    async listUnmarked({ sinceDays = 14, limit = 20, skip = new Set() } = {}) {
+      const listIds = async (q, labelIds) => {
+        const ids = [];
+        let pageToken;
+        do {
+          const r = await call('messages', { query: { q, maxResults: 500, ...(labelIds ? { labelIds } : {}), ...(pageToken ? { pageToken } : {}) } });
+          ids.push(...(r.messages || []).map((m) => m.id));
+          pageToken = r.nextPageToken;
+        } while (pageToken && ids.length < 5000);
+        return ids;
+      };
       const me = await self();
+      const q = `in:inbox newer_than:${sinceDays}d ${me.map((a) => `-from:${a}`).join(' ')}`.trim();
+      const ids = await listIds(q); // 新しい順
+      const markLabelIds = await markIds();
+      const marked = new Set();
+      for (const l of markLabelIds) (await listIds(q, [l])).forEach((id) => marked.add(id));
+      const todo = ids.filter((id) => !marked.has(id) && !skip.has(id)).reverse(); // 古い順
       const out = [];
-      for (const id of ids) {
-        const m = await call(`messages/${id}`, { query: { format: 'metadata', metadataHeaders: ['From', 'To', 'Cc', 'Subject'] } });
-        if ((m.labelIds || []).some((l) => skip.has(l) || l === 'DRAFT')) continue;
-        const x = meta(m);
-        if (me.some((a) => x.from.toLowerCase().includes(a))) continue; // 使い手自身が送った通（スレッドの中の送信）は相手の受信ではない
-        out.push(x);
+      const BATCH = 10;
+      for (let i = 0; i < todo.length && out.length < limit; i += BATCH) {
+        const got = await Promise.all(todo.slice(i, i + BATCH).map((id) => call(`messages/${id}`, { query: { format: 'metadata', metadataHeaders: ['From', 'To', 'Cc', 'Subject'] } })));
+        for (const m of got) {
+          if ((m.labelIds || []).some((l) => markLabelIds.has(l) || l === 'DRAFT')) continue;
+          const x = meta(m);
+          if (me.some((a) => x.from.toLowerCase().includes(a))) continue; // 使い手自身が送った通（スレッドの中の送信）は相手の受信ではない
+          out.push(x);
+        }
       }
       out.sort((a, b) => a.received.localeCompare(b.received));
-      return out.slice(0, limit);
+      const res = out.slice(0, limit);
+      res.candidates = todo.length; // 印も skip も無い通の数（使い手が送った通を含むことがある）。記録の表示に使う
+      return res;
     },
 
     async read(id) {
