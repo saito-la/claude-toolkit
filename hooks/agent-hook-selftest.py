@@ -58,7 +58,6 @@ def main():
     cases = [
         ("codex 削除の検査が止める", lambda: call("codex", "PreToolUse", cx("PreToolUse", **bash("rm " + protected)), env), deny_codex),
         ("codex 普通のコマンドは黙って通す", lambda: call("codex", "PreToolUse", cx("PreToolUse", **bash("echo ok")), env), lambda o: o is None),
-        ("codex 送信の検査が止める（ask を deny に）", lambda: call("codex", "PreToolUse", cx("PreToolUse", **bash("node x.mjs --sendUpdates=all")), env), deny_codex),
         ("codex 見出しの検査が apply_patch の後に指摘する", lambda: call("codex", "PostToolUse", cx(
             "PostToolUse", tool_name="apply_patch", tool_input={"command": "*** Begin Patch\n*** Add File: plan.md\n+# 計画（案）\n*** End Patch"}), env),
          lambda o: bool(o) and o.get("decision") == "block" and "見出し" in (o.get("reason") or "")),
@@ -73,8 +72,6 @@ def main():
          lambda o: bool(o) and o.get("decision") == "deny"),
         ("agy 普通のコマンドは何も出力しない（{} は拒否になる）", lambda: call("agy", "PreToolUse", ag("PreToolUse", **run("echo ok")), env),
          lambda o: o is None),
-        ("agy 送信の検査が止める（ask を deny に）", lambda: call("agy", "PreToolUse", ag("PreToolUse", **run("node x.mjs --sendUpdates=all")), env),
-         lambda o: bool(o) and o.get("decision") == "deny"),
         ("agy MCP の予約送信を送信の検査が止める（ask を deny に）", lambda: call("agy", "PreToolUse", ag("PreToolUse", toolCall={
             "name": "call_mcp_tool", "args": {"ServerName": "gmail-private", "ToolName": "schedule_draft",
                                               "Arguments": {"draft_id": "selftest"}}, "id": "t3"}), env),
@@ -95,6 +92,22 @@ def main():
         ("agy 起動時に人物情報のプロトコルを渡す", lambda: call("agy", "SessionStart", ag("SessionStart"), env),
          lambda o: bool(o) and "人物情報" in json.dumps(o.get("injectSteps", []), ensure_ascii=False)),
     ]
+    # 通知の有無を同じ模擬入力で照合する。渡す先はフックだけで、コマンドは実行しない。
+    for mode in ("all", "externalOnly", "none"):
+        command = f"node x.mjs --sendUpdates={mode}"
+        allow = lambda o: o is None
+        deny_agy = lambda o: bool(o) and o.get("decision") == "deny"
+        cases.extend([
+            (f"codex 予定の通知設定 {mode}",
+             lambda c=command: call("codex", "PreToolUse", cx("PreToolUse", **bash(c)), env),
+             allow if mode == "none" else deny_codex),
+            (f"agy 予定の通知設定 {mode}",
+             lambda c=command: call("agy", "PreToolUse", ag("PreToolUse", **run(c)), env),
+             allow if mode == "none" else deny_agy),
+        ])
+    cases.append(("codex 自己点検のファイルを読める",
+                  lambda: call("codex", "PreToolUse", cx("PreToolUse", **bash(f'head -n 1 "{Path(__file__).resolve()}"')), env),
+                  lambda o: o is None))
     if os.name == "nt":
         cases.append(("codex PowerShellの削除を止める", lambda: call(
             "codex", "PreToolUse", cx("PreToolUse", **bash("Remove-Item -LiteralPath " + protected)), env), deny_codex))
