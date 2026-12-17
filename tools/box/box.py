@@ -74,6 +74,23 @@ def die(msg, code=1):
     sys.exit(code)
 
 
+def _origin(url):
+    u = urllib.parse.urlsplit(url)
+    return u.scheme.lower(), (u.hostname or "").lower(), u.port
+
+
+# 鍵（アクセストークン）を添えてよい宛先。Box の API とアップロードのサーバー（環境変数で差し替えた先を含む）と、
+# ダウンロードの転送先の *.boxcloud.com だけ。ほかの宛先に鍵を渡すと、その人の Box の権限がそのまま渡る。
+TRUSTED_ORIGINS = {_origin(API), _origin(UPLOAD), _origin(OAUTH)}
+
+
+def trusted(url):
+    o = _origin(url)
+    if o in TRUSTED_ORIGINS:
+        return True
+    return o[0] == "https" and o[2] in (None, 443) and o[1].endswith(".boxcloud.com")
+
+
 # ---- 設定ファイル（アカウントごと） --------------------------------------------
 
 def conf_path(account):
@@ -212,8 +229,7 @@ def ssl_context():
 def http_request(method, url, headers=None, body=None, allow_redirect=True):
     req = urllib.request.Request(url, data=body, method=method, headers=headers or {})
     handlers = [urllib.request.HTTPSHandler(context=ssl_context())]
-    if not allow_redirect:
-        handlers.append(NoRedirect)
+    handlers.append(BoxRedirect if allow_redirect else NoRedirect)
     opener = urllib.request.build_opener(*handlers)
     try:
         with opener.open(req, timeout=300) as r:
@@ -225,6 +241,15 @@ def http_request(method, url, headers=None, body=None, allow_redirect=True):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k):
         return None
+
+
+class BoxRedirect(urllib.request.HTTPRedirectHandler):
+    """転送の指示に付いていく。転送先が鍵を添えてよい宛先でなければ、鍵を外してから行く。"""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and not trusted(newurl):
+            new.remove_header("Authorization")
+        return new
 
 
 def token_request(fields):
@@ -270,6 +295,8 @@ def access_token(account, force=False):
 
 def call(account, method, url, headers=None, body=None, allow_redirect=True):
     """401 なら1回だけ更新してやり直す。429・5xx は待ってやり直す。"""
+    if not trusted(url):
+        die("Box 以外の宛先には送らない（鍵を渡さないため）: %s://%s" % _origin(url)[:2])
     headers = dict(headers or {})
     force = False
     for attempt in range(5):

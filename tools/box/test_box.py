@@ -5,7 +5,8 @@
 
 確かめること: ログイン（認可コード）、トークンの自動更新、更新用トークンの使い捨て（rotation）の下で
 8プロセスが同時に更新しても1回だけ更新されること、401 での更新とやり直し、429 の待ちとやり直し、
-一覧の全ページ読み（offset と marker）、ダウンロード（リダイレクト）、アップロード。
+一覧の全ページ読み（offset と marker）、ダウンロード（リダイレクト）、アップロード、
+Box 以外の宛先に鍵を渡さないこと。
 """
 import http.server
 import json
@@ -31,6 +32,7 @@ class State:
     n_429 = 0
     fs = {"500": {"name": "root", "items": []}}   # フォルダ id → 中身（type,id,name）
     next_id = 1000
+    leak = []               # Box 以外の宛先（localhost）に届いた要求の Authorization
 
 
 class Mock(http.server.BaseHTTPRequestHandler):
@@ -119,6 +121,9 @@ class Mock(http.server.BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if u.path == "/dl/1":
             return self.send(200, raw=b"FILE-BYTES")
+        if u.path == "/leak":
+            State.leak.append(self.headers.get("Authorization"))
+            return self.send(200, raw=b"OTHER-BYTES")
         if not self.authed():
             return
         if u.path == "/2.0/users/me":
@@ -149,6 +154,8 @@ class Mock(http.server.BaseHTTPRequestHandler):
             return self.send(200, {"name": "report.pdf"})
         if u.path == "/2.0/files/1/content":
             return self.send(302, None, {"Location": "http://127.0.0.1:%d/dl/1" % PORT})
+        if u.path == "/2.0/files/2/content":
+            return self.send(302, None, {"Location": "http://localhost:%d/leak" % PORT})
         self.send(404, {})
 
 
@@ -243,6 +250,12 @@ def main():
     r = run(["t", "download", "1", d], env)
     path = os.path.join(d, "report.pdf")
     ok("ダウンロード", r.returncode == 0 and os.path.exists(path) and open(path, "rb").read() == b"FILE-BYTES", r.stderr)
+
+    # 7b Box 以外の宛先には鍵を渡さない（直接の宛先は止め、転送先なら鍵を外して行く）
+    r = run(["t", "get", "http://localhost:%d/leak" % PORT], env)
+    ok("Box 以外の宛先は送らずに止まる", r.returncode != 0 and "Box 以外" in r.stderr and not State.leak, r.stderr)
+    r = run(["t", "download", "2", os.path.join(d, "other.bin")], env)
+    ok("Box 以外への転送では鍵を外す", r.returncode == 0 and State.leak == [None], r.stderr + repr(State.leak))
 
     # 8 アップロード（日本語のファイル名）
     src = os.path.join(d, "資料.txt")
