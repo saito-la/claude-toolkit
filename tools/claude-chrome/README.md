@@ -1,7 +1,7 @@
 # claude-chrome
 
 作成日：2026-11-26
-改訂日：2026-11-26
+改訂日：2026-12-18
 
 ## 1. 目的
 
@@ -71,12 +71,12 @@ AI 用のプロファイルは、使い捨てにせず保存して使い回す�
 
 ## 4. アイコン
 
-AI 用のブラウザは人が使うものと同じ `Google Chrome.app`・`Microsoft Edge.app` から起動するので、何もしないと Dock と Cmd+Tab に同じアイコンが並ぶ。`start` は起動のたびに、CDP の `Browser.setDockTile` でそのプロセスのアイコンを差し替える。
+AI 用のブラウザは人が使うものと同じ `Google Chrome.app`・`Microsoft Edge.app` から起動するので、何もしないと Dock と Cmd+Tab に同じアイコンが並ぶ。`start`・`open`・`tab`は起動済みの場合も、CDPの`Browser.setDockTile`でそのプロセスのアイコンを差し替える。
 
 - 左上の「AI」の丸が AI 用の印で、人が使うブラウザには付かない。下地はそのブラウザのアイコンなので、Chrome と Edge も見分けられる
 - 下の帯がプロファイルで、`profiles.conf` の帯の文字と色で描く
 - 画像は [icon/make-icon.js](icon/make-icon.js) がアプリのアイコン（Finder と同じもの）から作り、`~/.config/claude-chrome/icons/` に置く。macOS に最初から入っている JXA（`osascript -l JavaScript`）で描くので、Xcode の Command Line Tools が無い端末でも作れる。差し替えは [icon/set-dock-tile.mjs](icon/set-dock-tile.mjs)
-- 差し替えはプロセスが終わるまで有効。Chrome を起動し直したら `start` で掛け直す（起動済みでも `start` を呼べば掛かる）。Cmd+Tab の名前は「Google Chrome」「Microsoft Edge」のままで、変えられるのはアイコンだけ
+- 長時間開いたままで印が消えても戻るように、同じブラウザとの接続が続く間は1分ごとに掛け直す。macOSの`lockf`でポートごとに1つに絞り、接続が切れたら終了する。すぐに戻すには`start`を使う。Cmd+Tab の名前は「Google Chrome」「Microsoft Edge」のままで、変えられるのはアイコンだけ
 - 帯の文字か色を変えると、新しい画像を作る。同じ文字と色のまま描き方だけを変えたときは、`icons/` の古い画像を消す
 
 `Google Chrome.app` を `~/Applications/` へ複製して別のアプリにする案は採らない。複製は署名が有効なまま動くが、起動した複製が Google Updater に自分を Chrome の本体として登録し直し、`/Applications/Google Chrome.app` が更新の対象から外れる（2026-10-16 実測。`~/Library/Application Support/Google/GoogleUpdater/prefs.json` の `ecp` と `pv_path` が複製を指した）。Info.plist を書き換えて名前も変える案は、署名が合わなくなり、キーチェーンの「Chrome Safe Storage」へのアクセスの確認が Chrome の更新のたびに出る。
