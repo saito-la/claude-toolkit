@@ -190,10 +190,21 @@ def sync_server(sync, home, agent, name, cfg):
     else:
         data = obj(path)
         current = data.get("mcpServers", {}).get(name)
-    if current is not None and old.get("hash") != digest(current):
+    # Codex は、道具の承認で「Always allow」を選ぶと同じ表に tools.<道具>.approval_mode を書き足す（2026-12-18、
+    # 311C4W746）。起動の3項目だけを照合し、利用者の承認は管理の外として残す。
+    launch = None if current is None else {k: current[k] for k in ("command", "args", "env") if k in current}
+    if launch is not None and old.get("hash") != digest(launch):
+        if launch == cfg and not old:
+            # 台帳より前に同じ中身で登録されていたもの。引き取って以後は管理する。
+            sync.save(ledger, {"hash": digest(cfg)})
+            return
         sync.issues.append("管理外のMCPを保持 " + str(path) + " " + name)
         return
-    if current == cfg:
+    if launch == cfg:
+        return
+    if current is not None and current != launch:
+        # 書き直すと利用者の承認が消えるので、自動では直さない。
+        sync.issues.append("利用者の設定付きのMCPを保持 " + str(path) + " " + name)
         return
     if is_codex:
         tag = "# toolkit " + name
