@@ -64,7 +64,7 @@ bash "$SKILL/scripts/pj-open.sh" <relpath> --query "<原文クエリ>"
 
 **1. 同じリポジトリの中へ移すなら、書いた内容を先にコミットする。** `pj-open.sh` は専用 worktree を HEAD から作って開くため（2026-08-29 以降）、未コミットの追記は開いた先に存在しない。別リポジトリのプロジェクトへ移すときは関係ない。
 
-**2. 移す先のプロジェクトの `action-items.md` に続きの行動を書く。** 書式と「書ける内容」の基準は `~/.claude/conventions/action-items-convention.md` が正本。設計・実測値・仕様は action-items に書かず、そのプロジェクトの正本文書（`README.md`・`docs/` 配下）に置き、節頭の `正本：` 1行で参照させる。向こうのセッションが最初に読むのは `CLAUDE.md` と `action-items.md` なので、**この2つから正本へ辿れる状態にして初めて引き継ぎが成立する。**
+**2. 移す先のプロジェクトの `action-items.md` に続きの行動を書く。** 書式と「書ける内容」の基準は `~/.claude/conventions/action-items-convention.md` が正本。設計・実測値・仕様は action-items に書かず、そのプロジェクトの正本文書（`README.md`・`docs/` 配下）に置き、節頭の `正本：` 1行で参照させる。向こうのセッションが最初に読むのは `AGENTS.md` と `action-items.md` なので、**この2つから正本へ辿れる状態にして初めて引き継ぎが成立する。**
 
 **3. 起動文を最初の指示として渡して開く。** 起動文をファイル（一時置き場でよい）に書き、`--prompt-file` で渡す。開いた先の claude は起動と同時に受け取るので、貼り付けは要らない。
 
