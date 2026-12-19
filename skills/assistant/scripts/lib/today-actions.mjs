@@ -1,15 +1,77 @@
 // 全候補の照合に使う作業稿と、本人に表示する行動を分ける。
+import { itemNumbers } from './forecast.mjs';
 import { readFileSync } from 'node:fs';
 import { TODO_SECTIONS, canonSection } from '../today-refs.mjs';
 
 export const sourceFile = inst => inst.cfg.features.actionsOnly
   ? inst.file('data', 'today-source.md') : inst.file('today.md');
 
-export function actionsOf(text) {
+export const stripLinks = (t) => t.replace(/\[([^\]]*)\]\([^)]*\)/g, '').replace(/https?:\/\/\S+/g, '').replace(/‹[^›]*›/g, '').trim();
+export const minutesOf = (t) => {
+  const m = stripLinks(t).match(/(?:約|[（(])\s*(?:(\d+)\s*時間\s*(?:(\d+)\s*分)?|(\d+)\s*分)/);
+  return m ? Number(m[1] || 0) * 60 + Number(m[2] || m[3] || 0) : null;
+};
+
+// 作業稿と同じ日の収集結果だけで、点検時にも同じ表示を復元する。
+export function displayOf(inst, source) {
+  if (!inst.cfg.features.fitToday) return actionsOf(source);
+  const input = JSON.parse(readFileSync(inst.file('data', 'candidates.json'), 'utf8'));
+  if (!input) throw new Error('持ち時間の収集結果が必要');
+  return actionsOf(source, input);
+}
+
+function duration(n) {
+  return (n >= 60 ? Math.floor(n / 60) + '時間' : '') + (n % 60 || !n ? n % 60 + '分' : '');
+}
+
+function fit(out, tasks, capacity) {
+  const requested = new Set(itemNumbers(out.join(' ')));
+  const required = tasks.filter(t => requested.has(t.number) || /【(?:本日必須|最優先|期限超過)】/.test(stripLinks(t.lines[0])));
+  const chosen = new Set(required);
+  let used = required.reduce((n, t) => n + t.minutes, 0);
+  let deferred = 0;
+  for (const t of tasks) {
+    if (chosen.has(t)) continue;
+    if (used + t.minutes <= capacity) {
+      chosen.add(t);
+      used += t.minutes;
+    } else deferred += t.minutes;
+  }
+  const summary = '持ち時間 ' + duration(capacity) + ' ／ 今日 ' + chosen.size + '件・' + duration(used);
+  const plan = out.indexOf('');
+  out.splice(plan < 0 ? out.length : plan, 0, '',
+    summary + (used > capacity ? '（必須分だけで' + duration(used - capacity) + '超過）' : ''));
+  function append(visible) {
+    let section, previous;
+    for (const t of tasks) {
+      if (chosen.has(t) !== visible) continue;
+      if (section !== t.section) out.push('', '## ' + t.section, '');
+      // Markdownの連番補正で、飛び番が別の項目の番号にならないようにする。
+      else if (t.number !== previous + 1) out.push('', '<!-- -->', '');
+      out.push(...t.lines);
+      section = t.section;
+      previous = t.number;
+    }
+  }
+  append(true);
+  if (chosen.size < tasks.length) {
+    out.push('', '<details>', '<summary>ほかの候補 ' + (tasks.length - chosen.size) + '件・' + duration(deferred) + '</summary>');
+    append(false);
+    out.push('', '</details>');
+  }
+}
+
+export function actionsOf(text, input = null) {
   const lines = text.split(/\r?\n/);
   const day = lines[0].match(/^# .*?(\d{4}-\d\d-\d\d)/)?.[1];
   if (!day) throw new Error('作業稿の先頭に日付がない');
   const out = [lines[0]];
+  const tasks = [];
+  const capacity = input?.capacity?.freeMinutes;
+  const limit = input?.capacity?.dayMinutes ?? capacity;
+  if (input !== null && (input.today !== day || !Number.isSafeInteger(capacity) || capacity < 0 ||
+      !Number.isSafeInteger(limit) || limit < 0))
+    throw new Error('作業稿と同日の持ち時間が必要');
   const labels = new Set();
   const numbers = new Set();
   let section = '', started = false, reviewed = false;
@@ -52,6 +114,16 @@ export function actionsOf(text) {
     const start = body.match(/(?:(\d{4})[/-])?(\d{1,2})[/-](\d{1,2})以降に/);
     if (start && [start[1] || day.slice(0, 4), ...start.slice(2).map(n => n.padStart(2, '0'))].join('-') > day)
       throw new Error('着手日が先の行は掲載対象外: ' + body.slice(0, 40));
+    if (input && !plan) {
+      if (main) {
+        const minutes = minutesOf(line);
+        if (!Number.isSafeInteger(minutes) || minutes <= 0) throw new Error('見積を確認する No.' + main[1]);
+        tasks.push({ number: Number(main[1]), section, minutes, lines: [] });
+      }
+      tasks.at(-1).lines.push(line);
+      started = true;
+      continue;
+    }
     if (!started) out.push('', '## ' + section, '');
     started = true;
     out.push(line);
@@ -59,13 +131,14 @@ export function actionsOf(text) {
   if (!reviewed) throw new Error('作業稿に「掲載判定」がない');
   for (const n of numbers) if (!labels.has(n)) throw new Error('本人の行動と判断した根拠がない: ' + n);
   for (const n of labels) if (!numbers.has(n)) throw new Error('掲載判定に対応する項目がない: ' + n);
+  if (input) fit(out, tasks, Math.min(capacity, limit));
   return out.join('\n') + '\n';
 }
 
 // 再点検・締切登録で別の日や編集中の作業稿を使わない。
 export function checkedSource(inst) {
   const text = readFileSync(sourceFile(inst), 'utf8');
-  if (inst.cfg.features.actionsOnly && actionsOf(text) !== readFileSync(inst.file('today.md'), 'utf8'))
+  if (inst.cfg.features.actionsOnly && displayOf(inst, text) !== readFileSync(inst.file('today.md'), 'utf8'))
     throw new Error('作業稿とtoday.mdが一致しない。差分を確認してcheck-today.mjs --renderをやり直す');
   return text;
 }

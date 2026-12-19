@@ -138,6 +138,7 @@ node ~/.claude/skills/assistant/scripts/auth-google.mjs .google-work.json docume
   - `pjLinks`：pj リンクと作業の振り分け（`pjLinks.link`・`pjLinks.open`）
   - `workload`：「やること」に見積を書き、`capacity` に収める点検（`docs/design.md`「業務量」）
   - `forecast`：「今日の見立て」の節と、答え合わせ（`predictions.mjs`。`docs/design.md`「今日の見立て」「記録と答え合わせ」）
+  - `fitToday`（既定は無効）は`actionsOnly`と`workload`を併用し、持ち時間を超える候補を折りたたむ。選び方は[本人の行動だけの一覧](docs/design.md#本人の行動だけの一覧)
   - `actionsOnly`（既定は無効）を有効にすると、[本人の行動だけの一覧](docs/design.md#本人の行動だけの一覧)を出す。作業稿は生成端末の`data/`に置く
   - `mailSections`：「受信トレイ」「下書き」の節（`docs/design.md`「受信トレイと下書きの節」）
   - `mailAutopilot`：受信メールの自動処理の本番（`mail-autopilot.mjs --live`）。試運転はこれが無くても回る

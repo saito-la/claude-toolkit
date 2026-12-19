@@ -36,7 +36,7 @@ import { accessToken as tokenOf } from './lib/google.mjs';
 import { header, myAddresses, kindOf } from './lib/gmail-kind.mjs';
 import { mentions } from './lib/mail-files.mjs';
 
-import { sourceFile, actionsOf, checkedSource } from './lib/today-actions.mjs';
+import { sourceFile, displayOf, checkedSource, stripLinks, minutesOf } from './lib/today-actions.mjs';
 const INST = instance();
 const render = process.argv.includes('--render');
 const explicit = process.argv.slice(2).find((a) => !a.startsWith('--'));
@@ -50,7 +50,7 @@ const accessToken = () => tokenOf(GMAIL.credential);
 const source = !explicit && !render && !process.argv.includes('--fix') && INST.cfg.features.actionsOnly
   ? checkedSource(INST) : readFileSync(target, 'utf8');
 const lines = source.split('\n');
-const visible = INST.cfg.features.actionsOnly ? actionsOf(source) : null;
+const visible = INST.cfg.features.actionsOnly ? displayOf(INST, source) : null;
 let section = '';
 const items = [];
 lines.forEach((text, i) => {
@@ -74,7 +74,6 @@ for (const it of items.filter((x) => TODO_SECTIONS.includes(x.section))) {
 
 // 5. 今日の一覧の書き方。1 action は80文字以内（リンク・下書きの印を除く）
 const ACTION_MAX = 80;
-const stripLinks = (t) => t.replace(/\[([^\]]*)\]\([^)]*\)/g, '').replace(/https?:\/\/\S+/g, '').replace(/‹[^›]*›/g, '').trim();
 {
   let sec = '';
   lines.forEach((text, i) => {
@@ -263,10 +262,6 @@ try {
   lines.forEach((text) => { const h = text.match(/^## (.+)$/); if (h) { sec = h[1].trim(); secs.push(sec); } });
   const heads = items.filter((x) => TODO_SECTIONS.includes(x.section));
   // 見積は「約30分」「約1時間30分」と、2分で済む群の「（2分）」（docs/design.md「今日の順の付け方」）
-  const minutesOf = (t) => {
-    const m = stripLinks(t).match(/(?:約|[（(])\s*(?:(\d+)\s*時間\s*(?:(\d+)\s*分)?|(\d+)\s*分)/);
-    return m ? Number(m[1] || 0) * 60 + Number(m[2] || m[3] || 0) : null;
-  };
   // 見積を書く運用は features.workload の使い手だけ（使わない使い手の today.md は見積を持たない）
   const cap = INST.cfg.features.workload ? cand.capacity?.assignableMinutes : null;
   let sum = 0, forced = 0;
@@ -276,7 +271,7 @@ try {
     sum += m;
     if (/【期限超過】|【最優先】/.test(it.text)) forced += m;
   }
-  if (cap != null && sum > cap) {
+  if (!INST.cfg.features.fitToday && cap != null && sum > cap) {
     const msg = `  「やること」「2分で済むこと」の見積の合計 ${sum} 分が上限 ${cap} 分（${cand.capacity.days} 日分）を超えている`;
     if (forced >= cap) console.log(`ℹ${msg}（【期限超過】【最優先】だけで ${forced} 分。外す相談・期日の交渉を「やること」に入れる）`);
     else problems.push(`${msg}。優先度の低い項目を外す（外した項目は台帳に残る）`);
@@ -477,6 +472,7 @@ try {
 }
 if (!problems.length && render) {
   if (readFileSync(target, 'utf8') !== source) throw new Error('点検中に作業稿が変わった。再点検する');
+  if (displayOf(INST, source) !== visible) throw new Error('点検中に持ち時間が変わった。再点検する');
   writeFileSync(INST.file('today.md'), visible);
 }
 if (!problems.length) { console.log(`✅ ${items.length} 行を点検した。台帳の参照・メールのスレッド・出所に問題なし`); process.exit(0); }

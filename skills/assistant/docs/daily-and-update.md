@@ -93,7 +93,7 @@ init では、載せる候補のすべて（印に関わらず）を、プロジ
    - すべての候補を Sonnet のサブエージェントで確かめる（2.4）。確かめ方は `design.md`「1件ずつの完了確認」「期限の扱い」。インスタンスの `overview.md` にある使い手固有の決まりも当てる
    - 済んだ行は `close-items.mjs --apply` で閉じる
    - 勤務先への未連絡（`attendanceNotices`）も候補に入れ、予約中は再送を促さず、実送信の確認と期限を残す。本体が全候補を突き合わせ、節に分ける前に同じ案件を1項目に寄せる（[構成](design.md#構成)）
-   - 寄せた項目ごとに置き場と見積を決め、節の件数と業務量の上限を当ててから通し番号を振る。予定・締切・督促などからはその番号で指す。着手順があれば[使い手が付けた今日の順](design.md#使い手が付けた今日の順)に従う。インスタンスに `keep-in-mind.md` があれば「意識しておく案件」も置く
+   - 寄せた項目ごとに置き場と見積を決め、節の件数と業務量の上限を当ててから通し番号を振る。`features.fitToday`では[本人の行動だけの一覧](design.md#本人の行動だけの一覧)に従い、時間の上限を適用するのは表示時だけにする。予定・締切・督促などからはその番号で指す。着手順があれば[使い手が付けた今日の順](design.md#使い手が付けた今日の順)に従う。インスタンスに `keep-in-mind.md` があれば「意識しておく案件」も置く
    - `features.forecast` なら `predictions.mjs signals` で根拠を出し、同じ番号を指す見立てを1行にまとめて先頭に置く（[今日の見立て](design.md#今日の見立て)）
    - 書き方は `design.md`「出力」の印 → `predictions.mjs record`（`features.forecast`。見立ての控え）→ linkify（`features.pjLinks`）→ 点検（`check-today.mjs`、`features.checkNames` なら `check-names.mjs` も）
    - 点検の注意（ℹ）も読み、同じ案件が分かれていたら寄せて参照を付け替え、再点検する。通ったら、today.md を git に入れるインスタンスでは today.md だけを commit・push する

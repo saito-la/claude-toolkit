@@ -127,6 +127,46 @@ class Today(unittest.TestCase):
         self.write('data/today-source.md', draft.replace('配分案', '予算'))
         self.invoke(code=1)
 
+    def test_fit_today(self):
+        self.write('assistant.json', dict(features=dict(actionsOnly=True, workload=True, fitToday=True)))
+        draft = """# 今日 2032-03-01
+## 受信トレイ
+1. 見本を読む（約1時間30分） 11:00
+   - 選択肢を確認する（約30分）
+## やること
+2. 案を選ぶ（約4分） 12:00
+3. 【本日必須】記入する（約5分） 12:10
+4. 【最優先】相談する（約7分） 12:20
+5. 【期限超過】回答する（約10分） 12:30
+## 2分で済むこと
+6. 指示を出す（2分） 12:40
+## 掲載判定
+判断 1 2 3 4 5 6
+"""
+        self.write('data/today-source.md', draft)
+        def show(value, day='2032-03-01', code=0):
+            self.write('data/candidates.json', dict(today=day, capacity=dict(freeMinutes=value, dayMinutes=120, assignableMinutes=value)))
+            self.invoke('check-today', '--render', code=code)
+            return (self.root / 'today.md').read_text(encoding='utf-8')
+        result = show(24)
+        self.invoke()
+        primary, rest = result.split('<details>')
+        self.assertIn('今日 4件・24分', primary)
+        self.assertIn('6. 指示', primary)
+        self.assertIn('3. 【本日必須】', primary)
+        self.assertIn('ほかの候補 2件・1時間34分', rest)
+        self.assertIn('   - 選択肢', rest)
+        self.assertNotIn('見本', primary)
+        self.assertNotIn('掲載判定', rest)
+        self.assertEqual(result, show(24, '2032-03-02', 1))
+        self.assertEqual(result, show(None, code=1))
+        self.assertIn('22分超過', show(0))
+        self.assertNotIn('<details>', show(118))
+        self.write('data/today-source.md', draft.replace('（約4分）', ''))
+        self.invoke('check-today', '--render', code=1)
+        self.write('data/today-source.md', draft.replace('## 受信トレイ', '## 今日着手する' + chr(10) + '- 先に選ぶ（No.2）' + chr(10) + '## 受信トレイ'))
+        self.assertIn('2. 案を選ぶ', show(24).split('<details>')[0])
+
     def test_future_deadlines_survive_render(self):
         day = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date()
         self.write('assistant.json', dict(features=dict(actionsOnly=True, forecast=True),

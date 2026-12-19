@@ -1278,7 +1278,8 @@ const capacity = (() => {
   const live = gaps.filter((g) => !g.past).map((g) => ({ min: g.remainingMinutes ?? g.minutes, low: !!g.lowEnergy }));
   const free = live.reduce((n, g) => n + g.min, 0);
   const focus = live.filter((g) => !g.low).reduce((n, g) => n + g.min, 0);
-  const { dayMinutes, days } = CFG.capacity;
+  const { dayMinutes } = CFG.capacity;
+  const days = CFG.features.fitToday ? 1 : CFG.capacity.days;
   return {
     freeMinutes: free, focusMinutes: focus, longestMinutes: Math.max(0, ...live.map((g) => g.min)),
     dayMinutes, days, assignableMinutes: Math.min(free, dayMinutes) + dayMinutes * Math.max(0, days - 1),
@@ -1344,7 +1345,8 @@ if (STDOUT) {
   if (CFG.features.appleNotes) console.log(`   Apple Notes : ${notes.found ? `${notes.lines.length} 行` : '未設置'}`);
   console.log(`   Plan        : ${result.kyo.plan.found ? `${result.kyo.plan.lines.length} 行（使い手が朝に書いた今日の並び。今日着手する節に原文のまま置く）` : 'なし'}`);
   console.log(`   最優先課題  : ${topPriority.found ? `${topPriority.sections.length} 節` : '未読み取り'}`);
-  console.log(`   業務量の上限: 約 ${Math.round(capacity.assignableMinutes / 6) / 10} 時間（${capacity.days} 日分。今日の残りの空き ${capacity.freeMinutes} 分＋1日 ${capacity.dayMinutes} 分×${capacity.days - 1}。今日の連続最大 ${capacity.longestMinutes} 分）。「やること」の見積の合計をこれに収める`);
+  if (CFG.features.fitToday) console.log('   最初の表示: ' + capacity.assignableMinutes + '分。作業稿には候補を残し、今日着手が必要な行に【本日必須】を付ける');
+  else console.log(`   業務量の上限: 約 ${Math.round(capacity.assignableMinutes / 6) / 10} 時間（${capacity.days} 日分。今日の残りの空き ${capacity.freeMinutes} 分＋1日 ${capacity.dayMinutes} 分×${capacity.days - 1}。今日の連続最大 ${capacity.longestMinutes} 分）。「やること」の見積の合計をこれに収める`);
   console.log(`   意識する案件: ${keepInMind.found ? `${keepInMind.items.length} 件（次の一手が無い ${keepInMind.items.filter((k) => k.ledgers.every((l) => !l.next)).length}・${KEEP_IDLE_DAYS}日以上止まっている ${keepInMind.items.filter((k) => k.ledgers.every((l) => l.idle)).length}）。「やること」の直下の節に優先順で出す` : 'なし'}`);
   console.log(`   台帳        : ${ledgers.length} ファイル / 未処理 ${openItems} 件（鮮度 ${LEDGER_DAYS} 日。過ぎていても期限・待ち・[!] のある ${ledgers.filter((l) => l.stale).length} ファイルは読み、${staleSkipped} ファイルを除外、走査 ${scanned}）`);
   console.log(`   期限超過    : ${overdue.length} 件（${new Set(overdue.map((o) => o.path)).size} ファイル）${overdue.length ? '。ledgers.overdue を「やること」に【期限超過】の札を付けて出す（先頭に積まない）' : ''}`);
