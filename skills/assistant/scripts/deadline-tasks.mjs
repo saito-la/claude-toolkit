@@ -53,7 +53,8 @@ const clean = (t) => t.replace(/\[([^\]]*)\]\([^)]*\)/g, '').replace(/‹[^›]*
 const titleOfTodo = (line) => clean(line).replace(/^(\d+\.|-)\s*/, '').replace(/【[^】]*】/g, '').replace(/（約[^）]*）/g, '').replace(/。$/, '').trim();
 
 // ── today.md を読む ─────────────────────────────────────
-const text = readFileSync(INST.file('today.md'), 'utf8');
+import { checkedSource } from './lib/today-actions.mjs';
+const text = checkedSource(INST);
 const head = text.match(/^# .*?(\d{4}-\d{2}-\d{2})/m)?.[1];
 if (head !== today) {
   console.error(`❌ today.md の日付（${head ?? '読めない'}）が今日（${today}）でない。今日の today.md を作ってから流す`);

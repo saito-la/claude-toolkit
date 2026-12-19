@@ -22,6 +22,7 @@ import { refsOf, projectOf, TODO_SECTIONS, canonSection, FORECAST } from './toda
 import { parseForecast, numberedItems, itemNumbers, REASON_KINDS } from './lib/forecast.mjs';
 import { appendRows, readRows } from './lib/csv.mjs';
 
+import { sourceFile } from './lib/today-actions.mjs';
 const INST = instance();
 requireFeature('forecast', '今日の見立て');
 const argv = process.argv.slice(2);
@@ -122,7 +123,7 @@ function signals() {
 
 // ───────────────────────────── record ─────────────────────────────
 function record() {
-  const target = INST.file('today.md');
+  const target = sourceFile(INST);
   const lines = readFileSync(target, 'utf8').split('\n');
   const ymd = (lines[0] || '').match(/\d{4}-\d{2}-\d{2}/)?.[0];
   if (!ymd) { console.error('today.md の1行目に日付が無い'); process.exit(1); }

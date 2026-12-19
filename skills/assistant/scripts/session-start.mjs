@@ -64,5 +64,6 @@ const steps = [
     ? `台帳の行は印 ‹<台帳>:<行>› で書き、${S}/linkify-today.mjs で pj リンクに替える（design.md「出力」）。`
     : '台帳の行は印 ‹<台帳>:<行>› で書く（design.md「出力」）。',
   `書いたら ${S}/check-today.mjs${cfg.features.checkNames ? ` と ${S}/check-names.mjs` : ''} を通し、終了コード1なら直してから見せる。`,
+  cfg.features.actionsOnly ? '本人の行動だけを表示する設定。上の出力・収集メッセージは作業稿に適用し、design.md「本人の行動だけの一覧」を優先する。data/today-source.mdを作り、check-today.mjs --renderでtoday.mdを生成する。' : '',
 ];
 emit(`${steps.join('')}\n${notes ? `${notes}\n\n` : ''}${collected}`);

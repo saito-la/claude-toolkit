@@ -612,7 +612,7 @@ function collectLedgers(today) {
     lines.forEach((raw, i) => {
       const h = raw.match(/^(#{2,3})\s+(.+)$/);
       if (h) { section = h[2].trim(); return; }
-      const m = raw.match(/^(\s*)- \[ \]\s+(.+)$/);
+      const m = raw.match(CFG.features.actionsOnly ? /^(\s*)- \[[ !]\]\s+(.+)$/ : /^(\s*)- \[ \]\s+(.+)$/);
       if (!m) return;
       const text = m[2].trim();
       const tokens = dateTokensOf(text);

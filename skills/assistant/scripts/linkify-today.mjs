@@ -17,10 +17,11 @@ import { execFileSync } from 'child_process';
 import { refsOf, projectOf, PROJECTS, QUICK, INBOX, DRAFTS, canonSection } from './today-refs.mjs';
 import { instance, requireFeature, need, expandHome } from './lib/instance.mjs';
 
+import { sourceFile } from './lib/today-actions.mjs';
 const INST = instance();
 requireFeature('pjLinks', 'pj リンク');
 const PJ_LINK = expandHome(need('pjLinks.link'));
-const target = process.argv[2] || INST.file('today.md');
+const target = process.argv[2] || sourceFile(INST);
 const lines = readFileSync(target, 'utf8').split('\n');
 const day = (lines[0] || '').replace(/^#\s*/, '').trim();
 

@@ -36,13 +36,21 @@ import { accessToken as tokenOf } from './lib/google.mjs';
 import { header, myAddresses, kindOf } from './lib/gmail-kind.mjs';
 import { mentions } from './lib/mail-files.mjs';
 
+import { sourceFile, actionsOf, checkedSource } from './lib/today-actions.mjs';
 const INST = instance();
-const target = process.argv.slice(2).find((a) => !a.startsWith('--')) || INST.file('today.md');
+const render = process.argv.includes('--render');
+const explicit = process.argv.slice(2).find((a) => !a.startsWith('--'));
+if (render && (!INST.cfg.features.actionsOnly || explicit || process.argv.includes('--fix')))
+  throw new Error('--renderはactionsOnlyの作業稿の点検専用。ファイル指定・--fixとは併用しない');
+const target = explicit || sourceFile(INST);
 const GMAIL = INST.cfg.gmail;
 const accessToken = () => tokenOf(GMAIL.credential);
 
 // 節ごとに行を分ける
-const lines = readFileSync(target, 'utf8').split('\n');
+const source = !explicit && !render && !process.argv.includes('--fix') && INST.cfg.features.actionsOnly
+  ? checkedSource(INST) : readFileSync(target, 'utf8');
+const lines = source.split('\n');
+const visible = INST.cfg.features.actionsOnly ? actionsOf(source) : null;
 let section = '';
 const items = [];
 lines.forEach((text, i) => {
@@ -147,7 +155,10 @@ for (const f of fixes) {
     notes.push(`  ${f.it.line}行: \`${f.path}\` ${f.from}行を ${f.to}行へ直した`);
   } else flag(f.it, `\`${f.path}\` ${f.from}行は ${f.to}行へずれた。${standalone ? '--fix で直す' : '列挙・範囲の中なので手で直す'}`);
 }
-if (FIX && fixes.length) writeFileSync(target, lines.join('\n'));
+if (FIX && fixes.length) {
+  writeFileSync(target, lines.join('\n'));
+  if (INST.cfg.features.actionsOnly) console.log('作業稿を修正。check-today.mjs --renderで一覧を作り直す');
+}
 writeFileSync(SNAP, JSON.stringify(snap, null, 1));
 
 const pendingHint = '予約中または送信要確認。該当する返信は再送を促さず、実送信を確認するまで期限を残す';
@@ -356,7 +367,7 @@ try {
   const present = lines.filter((l) => l.startsWith('## ')).map((l) => canonSection(l.slice(3).trim()));
   const ranks = present.map((t) => order.indexOf(t)).filter((r) => r !== -1);
   if (ranks.some((r, i) => i && r < ranks[i - 1])) problems.push(`  節の並びが「${order.join('」→「')}」の順になっていない`);
-  if (FEAT.forecast && present[0] !== FORECAST) problems.push(`  先頭の節が「${FORECAST}」になっていない`);
+  if (FEAT.forecast && (!FEAT.actionsOnly || nums.size) && present[0] !== FORECAST) problems.push(`  先頭の節が「${FORECAST}」になっていない`);
 
   // 置き場：下書きがあれば「下書き」、なければ受信トレイに残っていれば「受信トレイ」、どちらでもなければ「やること」「2分で済むこと」
   if (FEAT.mailSections && GMAIL) {
@@ -438,7 +449,7 @@ try {
   } catch { /* candidates.json が無ければ見ない */ }
 
   // 今日の見立て：件数・理由の種類・項目への参照・記録の有無
-  if (FEAT.forecast) {
+  if (FEAT.forecast && (!FEAT.actionsOnly || nums.size)) {
     const fc = parseForecast(lines);
     if (!fc.found) problems.push(`  「${FORECAST}」の節が無い（design.md「今日の見立て」。init が作る）`);
     else {
@@ -463,6 +474,10 @@ try {
       if (ymd && !existsSync(INST.file('predictions', `${ymd}.md`))) problems.push(`  predictions/${ymd}.md が無い。predictions.mjs record で見立てを控える（朝の時点の見立てを答え合わせに残すため）`);
     }
   }
+}
+if (!problems.length && render) {
+  if (readFileSync(target, 'utf8') !== source) throw new Error('点検中に作業稿が変わった。再点検する');
+  writeFileSync(INST.file('today.md'), visible);
 }
 if (!problems.length) { console.log(`✅ ${items.length} 行を点検した。台帳の参照・メールのスレッド・出所に問題なし`); process.exit(0); }
 console.log(`⚠ 済んでいないかを確かめる必要がある項目:\n${problems.join('\n')}`);

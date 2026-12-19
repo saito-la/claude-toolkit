@@ -40,7 +40,7 @@ export const DEFAULTS = {
   gmail: null,
   mailFiles: [],
   ledgers: { roots: ['.'], exclude: [] },
-  features: { appleNotes: false, done: false, sessions: false, checkNames: false, pjLinks: false, workload: false, mailAutopilot: false, forecast: false, mailSections: false },
+  features: { appleNotes: false, done: false, sessions: false, checkNames: false, pjLinks: false, workload: false, mailAutopilot: false, forecast: false, mailSections: false, actionsOnly: false },
   appleNotes: { title: 'Capture' },
   sessions: { command: null }, // features.sessions のときのセッション記録の集計の道具（ctx・gaps を持つもの）
   checkNames: { sources: [], wikiEntities: null },

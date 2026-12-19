@@ -90,6 +90,58 @@ class Today(unittest.TestCase):
         self.write('today.md', '## 他人ボール\n- （No.9）')
         self.assertIn('（No.9）に当たる項目', self.invoke(code=1))
 
+    def test_personal_actions_only(self):
+        self.write('assistant.json', dict(features=dict(actionsOnly=True)))
+        self.write('action-items.md', '- [!] 費用の配分を決める\n- [ ] 先方が案を提出する\n')
+        self.write('data/candidates.json', dict(ledgers=dict(upcoming=[dict(
+            path='action-items.md', line=2, text='提出', deadline=dict(kind='external', ymd='2032-03-19'))])))
+        draft = """# 今日 2032-03-01
+## やること
+1. 配分案を決める ‹action-items.md:1›
+ほかの候補
+## 2分で済むこと
+2. 担当者に期限を伝える 10:00
+## 先の締切
+- 3/19（金） — 先方の提出 ‹action-items.md:2›
+## 他人ボール
+- 返事待ち
+## 掲載判定
+判断 1
+督促 2
+"""
+        self.write('data/today-source.md', draft)
+        self.invoke('check-today', '--render')
+        self.invoke()
+        result = (self.root / 'today.md').read_text(encoding='utf-8')
+        self.assertIn('配分案を決める', result)
+        self.assertIn('担当者に期限を伝える', result)
+        for word in ['先方の提出', '返事待ち', '掲載判定', 'ほかの候補']:
+            self.assertNotIn(word, result)
+        for bad in ['判断 1', '督促 2', ' ‹action-items.md:2›']:
+            self.write('data/today-source.md', draft.replace(bad, ''))
+            self.invoke('check-today', '--render', code=1)
+        for bad in ['返事待ち', '3/20以降に連絡する', '回答が届いたら選ぶ', '判断する\n   - 回答を待つ']:
+            self.write('data/today-source.md', draft.replace('配分案を決める', bad))
+            self.invoke('check-today', '--render', code=1)
+        self.assertEqual(result, (self.root / 'today.md').read_text(encoding='utf-8'))
+        self.write('data/today-source.md', draft.replace('配分案', '予算'))
+        self.invoke(code=1)
+
+    def test_future_deadlines_survive_render(self):
+        day = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date()
+        self.write('assistant.json', dict(features=dict(actionsOnly=True, forecast=True),
+                   credentialDir=str(self.root), deadlineTasks=dict(credential='fake.json')))
+        self.write('fake.json', dict(expiry_date=10**13))
+        self.write('offline.mjs', 'globalThis.fetch = async () => Response.json({items: []});')
+        self.write('data/today-source.md', f"""# 今日 {day}
+## 直近の締切
+- {day.month}/{day.day}（当日） — 申請締切
+## 掲載判定
+""")
+        self.invoke('check-today', '--render')
+        self.assertNotIn('申請締切', (self.root / 'today.md').read_text(encoding='utf-8'))
+        self.assertIn('申請締切', self.invoke('deadline-tasks', options=('--import', './offline.mjs')))
+
     def test_deadline_references(self):
         day = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date()
         self.write('assistant.json', dict(credentialDir=str(self.root), deadlineTasks=dict(credential='fake.json')))
