@@ -24,9 +24,9 @@
 gitで管理するリポジトリに置くmd（`docs/`の文書・作業ログ・計画・調査の記録など）の命名。上の「命名規約」（案件IDを先頭・半角スペース区切り・版の日付は後方）は共有ファイルの規約で、リポジトリのmdには当てない。
 
 - ファイル名は英語のケバブケース（小文字の英数字をハイフンでつなぐ。例：`mcp-setup-guide.md`）
-- ある時点の内容を記録した文書（計画・調査・作業ログ・議事録など）は、定期レビューを除き、日付を先頭に置く。形式は`YYYYMMDD-<題名>.md`（例：`20261129-layer1-review.md`）。区切りに下線（`_`）を使わない
-- 月次・四半期など定期レビューの各回の記録は、同じ種類の記録が日付順に並ぶように`<題名>-YYYYMMDD.md`とする（例：`monthly-review-20261219.md`）
-- 随時更新する基本方針・手順書などの生きた文書（`overview.md`・`action-items.md` 等）はファイル名を日付なしで固定し、Gitで版を管理する（構成は[living-doc-structure.md](living-doc-structure.md)）
+- 調査結果・作業ログ・議事録などの記録は日付を先頭に置き、`YYYYMMDD-<題名>.md`とする（例：`20261103-work-style-assessment.md`）。区切りに下線（`_`）を使わない
+- 回ごとに新しく作る計画書と、月次・四半期など定期レビューの各回の記録は日付を末尾に置き、`<題名>-YYYYMMDD.md`とする（例：`work-style-plan-20261103.md`、`monthly-review-20261219.md`）
+- 方針書・手順書・継続して改訂する計画書などは日付のない固定名でGit管理する（例：`work-style-review.md`、`monthly-review-sop.md`、`roadmap.md`）。構成は[生きた文書の規約](living-doc-structure.md)を参照
 
 ## フォルダ整理規約
 

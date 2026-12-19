@@ -3,10 +3,10 @@
 着手前に、当てはまる文書を読む。`~/.claude/conventions/` は作業種別ごとの規約の正本で、この一覧に無いファイル（各自が足した規約）も同じ扱い。
 
 - コピペさせる文字列（メール文案・チャット文面・URL・コマンド）：先に pbcopy で入れてから案内し、チャット文面は本文に出さない。セッションが別の機（Orca・ssh）で動くときは本文に全文を出す → `conventions/copy-paste-output-format.md`
-- md を書く（見出しは名詞句だけ、H1 の直後に作成日と改訂日、同じリポジトリへは相対リンク）・生きた文書 → `conventions/living-doc-structure.md`
+- mdは方針・手順・各回の計画・記録を分ける。見出しは名詞句、H1直後に作成日と改訂日、同一リポジトリ内は相対リンク → `conventions/living-doc-structure.md`
 - 採番（1から始め、0番を作らない）→ `conventions/numbering-starts-at-one.md`
 - スプレッドシート設計 → `conventions/spreadsheet-structure.md`／手順書・マニュアル → `conventions/sop-manual-authoring.md`
-- ファイル・フォルダの命名と整理 → `conventions/file-naming-and-folder-hygiene.md`／案件の情報の置き場 → `conventions/case-record-single-location.md`
+- 命名・整理 → `conventions/file-naming-and-folder-hygiene.md`／案件の置き場 → `conventions/case-record-single-location.md`
 - 積み残し（next action）→ `conventions/action-items-convention.md`
 - 予定を作る・直す → `conventions/calendar-events.md`
 - APIキー・トークン・パスワード（画面に出さない・追跡ファイルに置かない）→ `conventions/secret-handling.md`
