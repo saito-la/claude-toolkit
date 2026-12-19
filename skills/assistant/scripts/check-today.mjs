@@ -150,6 +150,9 @@ for (const f of fixes) {
 if (FIX && fixes.length) writeFileSync(target, lines.join('\n'));
 writeFileSync(SNAP, JSON.stringify(snap, null, 1));
 
+const pendingHint = '予約中または送信要確認。該当する返信は再送を促さず、実送信を確認するまで期限を残す';
+const promptsSend = (it) => /(?:返信する|送信する|再送する|返事を送る)/.test(stripLinks(it.text));
+
 // 3. Gmail のスレッド
 const ids = [...new Set(items.flatMap((it) => [...it.text.matchAll(/#all\/([0-9a-f]{16})/g)].map((m) => m[1])))];
 if (ids.length && !GMAIL) notes.push('  Gmail の設定（gmail）が無いので、メールのスレッドを点検していない');
@@ -168,13 +171,16 @@ if (ids.length && GMAIL) {
     const th = await get(`threads/${msg.threadId}?format=metadata&metadataHeaders=Subject&metadataHeaders=From`);
     // 判定は lib/gmail-kind.mjs。下書きは送っていないので数えない（2026-10-18、返信の下書きを予約送信と読んだ）
     const later = (th?.messages || []).filter((m) => Number(m.internalDate) > Number(msg.internalDate) && kindOf(m, myAddrs) !== '下書き');
-    const mine = (m) => kindOf(m, myAddrs) !== '届いた';
-    const scheduled = (m) => kindOf(m, myAddrs) === '予約した';
+    const pending = later.filter((m) => ['予約した', '要確認'].includes(kindOf(m, myAddrs)));
     const hhmm = (ms) => new Date(Number(ms)).toLocaleTimeString('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit' });
-    const recv = later.filter((m) => !mine(m));
+    const recv = later.filter((m) => kindOf(m, myAddrs) === '届いた');
     for (const it of items.filter((x) => x.text.includes(id))) {
-      const sent = later.filter((m) => mine(m) && !it.text.includes(hhmm(m.internalDate)));
-      if (sent.length) flag(it, `リンク先の後に送信済み・予約送信がある（${sent.map((m) => `${fmt(m.internalDate)}${scheduled(m) ? '予約' : ''}「${header(m, 'Subject').slice(0, 30)}」`).join('、')}）。済んでいないか開いて確かめる`);
+      const sent = later.filter((m) => kindOf(m, myAddrs) === '送った' && !it.text.includes(hhmm(m.internalDate)));
+      if (sent.length) flag(it, `リンク先の後に送信済みがある（${sent.map((m) => `${fmt(m.internalDate)}「${header(m, 'Subject').slice(0, 30)}」`).join('、')}）。済んでいないか開いて確かめる`);
+      if (pending.length) {
+        if (promptsSend(it)) flag(it, pendingHint);
+        else notes.push(`  ${it.line}行: ${pendingHint}`);
+      }
       const unread = recv.filter((m) => !it.text.includes(hhmm(m.internalDate)));
       const who = (m) => header(m, 'From').replace(/<.*>/, '').trim() || header(m, 'From').replace(/[<>]/g, '');
       if (unread.length) notes.push(`  ${it.line}行: リンク先の後に続報がある（${unread.map((m) => `${fmt(m.internalDate)} ${who(m)}`).join('、')}）`);
@@ -187,6 +193,13 @@ if (notes.length) console.log(`ℹ 続報・直した参照（中身を読んで
 try {
   const cand = JSON.parse(readFileSync(INST.file('data', 'candidates.json'), 'utf8'));
   const seen = new Set(items.filter((x) => x.section !== FORECAST).flatMap((x) => refsOf(x.text).map((r) => `${r.path}:${r.n}`)));
+  // 項目がメールの代わりに台帳だけを参照していても、予約した返信をもう一度促さない。
+  const reserved = new Set((cand.mailState?.ledgerRows ?? []).filter((r) => r.scheduledIds?.length)
+    .map((r) => `${r.path}:${r.line}`));
+  for (const it of items) {
+    if (!promptsSend(it) || it.section === FORECAST || /#all\/[0-9a-f]{16}/.test(it.text)) continue;
+    if (refsOf(it.text).some((r) => reserved.has(`${r.path}:${r.n}`))) flag(it, pendingHint);
+  }
   // 複数の期日がある行は、参照の有無だけでは一部の欠落を見逃す。締切の番号参照もたどる。
   const byNo = new Map(items.filter((it) => TODO_SECTIONS.includes(it.section) && /^\d+\./.test(it.text))
     .map((it) => [parseInt(it.text, 10), refsOf(it.text)]));

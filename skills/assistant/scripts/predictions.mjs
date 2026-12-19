@@ -10,7 +10,7 @@
  *
  * 出力はインスタンスのフォルダの predictions/（YYYY-MM-DD.md と accuracy.csv）だけ。エンジンのフォルダには書かない。
  * 見立ては朝の時点の情報で決めたものを比べるので、record は既にある日の控えを書き換えない（update で today.md を直しても控えは動かない。--force のときだけ）。
- * 実績は機械で読める痕跡だけを使い、使い手に聞かない：閉じた台帳の行（data/closed.csv。close-items.mjs が書く）、送信済みと予約送信
+ * 実績は機械で読める痕跡だけを使い、使い手に聞かない：閉じた台帳の行（data/closed.csv。close-items.mjs が書く）、送信済み
  * （data/candidates.json の sent）、プロジェクトの commit（使い手の著者名）、やったことの控え（data/done-YYYYMMDD.txt。doc-done.mjs が書く）、
  * セッションの記録（設定の sessions.command）。使い手が「今日着手する」の節を書いた日は、それを正解データとして最優先に使う。
  */
@@ -219,7 +219,7 @@ function actualsOf(ymd, cand, projects) {
   const closed = readRows(INST.file('data', 'closed.csv')).filter((r) => r.date === ymd);
   const sent = (cand?.sent?.messages || []).filter((m) => {
     const t = Date.parse(m.date);
-    return t >= startMs && t < (m.scheduled ? endMs + 36 * 3_600_000 : endMs);
+    return !m.scheduled && t >= startMs && t < endMs;
   });
   const doneFile = INST.file('data', `done-${ymd.replace(/-/g, '')}.txt`);
   const doneLines = existsSync(doneFile) ? readFileSync(doneFile, 'utf8').split('\n').filter((l) => l.trim()) : [];
@@ -257,13 +257,13 @@ function evidenceFor(item, act, threadOf) {
     if (kind === 'ledger') {
       if (closedKeys.has(v)) ev.push('閉じた');
       else if (closedFiles.has(v.replace(/:\d+$/, ''))) ev.push('同じ台帳の別の行を閉じた');
-    } else if (kind === 'thread') { if (sentThreads.has(v)) ev.push('送った・予約した'); }
-    else if (kind === 'gmail') { const t = threadOf(v); if (t && sentThreads.has(t)) ev.push('送った・予約した'); }
+    } else if (kind === 'thread') { if (sentThreads.has(v)) ev.push('送った'); }
+    else if (kind === 'gmail') { const t = threadOf(v); if (t && sentThreads.has(t)) ev.push('送った'); }
     else if (kind === 'project') for (const e of act.touched.get(v) || []) ev.push({ commit: 'commit', done: 'やったこと', session: 'セッション' }[e]);
   }
   let uniq = [...new Set(ev)];
   if (uniq.includes('閉じた')) uniq = uniq.filter((e) => e !== '同じ台帳の別の行を閉じた');
-  const level = uniq.some((e) => e === '閉じた' || e === '送った・予約した') ? '完了' : uniq.length ? '着手' : any ? '外れ' : '未判定';
+  const level = uniq.some((e) => e === '閉じた' || e === '送った') ? '完了' : uniq.length ? '着手' : any ? '外れ' : '未判定';
   return { evidence: uniq, level };
 }
 

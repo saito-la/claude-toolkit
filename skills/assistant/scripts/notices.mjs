@@ -13,7 +13,7 @@
  *      勤務先の側の予定（conflict-rules.json の sides による side が skipSides に当たるもの）、
  *      題名が skipPattern に当たる予定（勤務先が主催する催しなど、連絡の要らないもの）。辞退した予定は呼び手が除く
  *   4. 連絡が済んだとみなすもの
- *      - 送信済み・予約送信のメールで、宛先（To・Cc）に notifyTo のどれかがいて、本文か件名にその日の日付
+ *      - 送信済みのメールで、宛先（To・Cc）に notifyTo のどれかがいて、本文か件名にその日の日付
  *        （10/30・10月30日・2026-10-30 など）があるもの。その日のうちに送った通は、keywords の語があれば日付が無くてもよい
  *      - インスタンスの attendance-notices.csv にその日の行があるもの。Chat や口頭で伝えた分を使い手の申告で残す
  *        （notice-done.mjs が書く）
@@ -107,10 +107,10 @@ export function mentionsDay(ymd, text, sentYmd, keywords) {
 /**
  * 規則1つを判定する。
  *   facts    … 先 lookaheadDays 日の予定（eventFacts の結果）
- *   mails    … notifyTo へ送った通 [{ id, subject, date, sentYmd, text, link }]。null なら送信済みを読めていない
+ *   mails    … notifyTo への送信・予約 [{ id, subject, date, sentYmd, text, link, scheduled }]。null なら送信済みを読めていない
  *   marks    … attendance-notices.csv の行
  * 返す各項目：{ date, label, effect（absent 行けない／late 遅れる）, overrunMinutes（late のとき、departBy を何分過ぎるか）,
- *              events, notified: null | { via, ... } }
+ *              events, notified: null | { via, ... }, scheduled（予約中の通のID） }
  */
 export function judgeRule(rule, { today, holidays, facts, absent, mails, marks }) {
   const { days, holidays: skipped } = targetDays(rule, today, holidays);
@@ -119,16 +119,18 @@ export function judgeRule(rule, { today, holidays, facts, absent, mails, marks }
     const events = blockingEvents(rule, date, facts, absent);
     if (!events.length) continue;
     const mark = marks.find((k) => k.date === date && (!k.rule || k.rule === rule.label));
-    const mail = (mails || []).find((x) => x.sentYmd <= date && mentionsDay(date, x.text, x.sentYmd, rule.keywords));
+    const matches = (mails || []).filter((x) => x.sentYmd <= date && mentionsDay(date, x.text, x.sentYmd, rule.keywords));
+    const mail = matches.find((x) => !x.scheduled);
+    const scheduled = matches.find((x) => x.scheduled);
     const notified = mark ? { via: mark.via || '申告', recorded: mark.recorded, note: mark.note }
       : mail ? { via: 'mail', id: mail.id, subject: mail.subject, date: mail.date, link: mail.link } : null;
     const effect = events.some((e) => e.effect === 'absent') ? 'absent' : 'late';
     // 遅れるだけの日は、出る時刻を何分過ぎるかを添える（数分なら予定を早く抜けて済むことがある）
     const lastEnd = Math.max(...events.map((e) => Date.parse(`${date}T${e.end}:00+09:00`)));
     const overrun = effect === 'late' ? Math.round((lastEnd - Date.parse(`${date}T${rule.departBy}:00+09:00`)) / 60000) : null;
-    items.push({ date, label: dayLabel(date), effect, ...(overrun !== null ? { overrunMinutes: overrun } : {}), events, notified });
+    items.push({ date, label: dayLabel(date), effect, ...(overrun !== null ? { overrunMinutes: overrun } : {}), events, notified, ...(!notified && scheduled ? { scheduled: scheduled.id } : {}) });
   }
-  const pending = items.filter((x) => !x.notified);
+  const pending = items.filter((x) => !x.notified && !x.scheduled);
   return {
     label: rule.label,
     notifyName: rule.notifyName,

@@ -41,6 +41,12 @@ const items = readFileSync(0, 'utf8').split('\n').filter((l) => l.trim()).map((l
 });
 if (!items.length) { console.error('標準入力が空です'); process.exit(1); }
 
+// 予約中の通を根拠に台帳を閉じない。行番号が変わっても通のIDで照合する。
+const candidates = instance().file('data', 'candidates.json');
+const mail = existsSync(candidates) ? JSON.parse(readFileSync(candidates, 'utf8')) : {};
+const pending = new Set((mail.mailState?.ledgerRows ?? []).filter((r) => r.scheduledIds?.length).map((r) => r.id));
+for (const m of mail.sent?.scheduled ?? []) pending.add(m.id);
+
 // リポジトリの根を引く
 for (const it of items) {
   it.abs = join(PROJECTS, it.path);
@@ -97,6 +103,10 @@ for (const it of items) {
   const cur = lines[it.line - 1] ?? '';
   if (!/^\s*- \[[ !]\]/.test(cur)) { it.skip = `${it.line}行が未完了の行でない`; continue; }
   if (!cur.includes(it.match)) { it.skip = `${it.line}行に「${it.match}」が無い（行がずれた）`; continue; }
+  if (/予約送信|送信予約/.test(it.evidence) || [...pending].some((id) => cur.includes(id) || it.evidence.includes(id))) {
+    it.skip = '予約中または送信要確認。実送信を確かめるまで期限を残す';
+    continue;
+  }
   lines[it.line - 1] = cur.replace(/- \[[ !]\]/, '- [x]').trimEnd() + ` 済み：${it.evidence}（${instance().cfg.name} が ${today} に確認）`;
   byFile.get(it.abs).items.push(it);
 }

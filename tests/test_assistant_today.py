@@ -250,3 +250,85 @@ globalThis.fetch = async (url, opts) => {
                 self.assertNotIn('開く先', result.stdout)
             else:
                 self.assertIn('開く先：b', result.stdout)
+
+    def test_scheduled_cancelled_and_sent(self):
+        incoming = 'abcd1234abcd1234'
+        row = f'- [ ] 資料を返信する 期限3/19 {incoming}'
+        self.collect_rows(row)
+        cfg = json.loads((self.root / 'assistant.json').read_text())
+        cfg['gmail'] = dict(credential='fake.json', account='me@example.org')
+        self.write('assistant.json', cfg)
+        self.write('fake.json', dict(expiry_date=10**13, access_token='sample'))
+        self.write('today.md', f"""# 2032-03-01
+## 直近の締切
+- 3/19（金） — 返信の送信を確かめる ‹action-items.md:1› [依頼](https://example.org/#all/{incoming})""")
+        self.write('gmail.mjs', """
+import './offline.mjs';
+const other = globalThis.fetch;
+const state = process.env.MAIL_STATE;
+const msg = (id, from, to, labelIds, time) => ({
+  id, threadId: 't', labelIds, internalDate: String(time),
+  payload: { headers: [{name: 'From', value: from}, {name: 'To', value: to},
+    {name: 'Date', value: new Date(time).toUTCString()}] }
+});
+const request = msg('abcd1234abcd1234','desk@example.org','me@example.org',['INBOX'],Date.now()-900000);
+const reply = msg('1234abcd1234abcd','me@example.org','desk@example.org',
+  ['DRAFT','SENT'].includes(state) ? [state] : [], Date.now()+(state === 'scheduled' ? 3600000 : -300000));
+globalThis.fetch = async (url,opts) => {
+  const u = new URL(url);
+  if (u.hostname !== 'gmail.googleapis.com') return other(url,opts);
+  const path = u.pathname.split('/me/')[1];
+  if (path === 'settings/sendAs') return Response.json({sendAs:[{sendAsEmail:'me@example.org'}]});
+  if (path === 'messages') return Response.json({messages:[u.searchParams.get('q').includes('in:sent') ? reply : request]});
+  if (path === 'drafts') return Response.json({});
+  if (path === 'threads/t') return Response.json({messages:[request,reply]});
+  if (path === 'messages/'+request.id) return Response.json(request);
+  if (path === 'messages/'+reply.id) return Response.json(reply);
+  throw Error(path);
+};
+""")
+        options = ('--import', './gmail.mjs')
+        for state, mark in [('scheduled', '予約した'), ('elapsed', '要確認'), ('DRAFT', '下書き'), ('SENT', '送った')]:
+            with self.subTest(state=state):
+                self.env['MAIL_STATE'] = state
+                self.invoke('collect', options=options)
+                data = json.loads((self.root / 'data/candidates.json').read_text())
+                self.assertEqual(len(data['sent']['messages']), int(state == 'SENT'))
+                self.assertEqual(bool(data['mailState']['ledgerRows'][0]['scheduledIds']), state in ('scheduled', 'elapsed'))
+                self.assertEqual(bool(data['ledgers']['ballReturned']), state == 'DRAFT')
+                self.assertEqual(data['ledgers']['upcoming'][0]['deadline']['ymd'], '2032-03-19')
+                if state != 'SENT':
+                    self.invoke(options=options)
+                output = self.invoke('evidence', '--since', '2032-02-29', options=options)
+                self.assertIn(mark, output)
+                if state != 'SENT':
+                    self.assertNotIn('送った「', output)
+                if state == 'scheduled':
+                    result = subprocess.run(['node', str(ENGINE / 'close-items.mjs')], cwd=self.root, env=self.env,
+                                            input='action-items.md\t1\t資料\t予約送信', capture_output=True, encoding='utf-8', check=True)
+                    self.assertIn('予約', result.stdout)
+                    self.assertNotIn('行を閉じる', result.stdout)
+                    listing = (self.root / 'today.md').read_text(encoding='utf-8')
+                    self.write('today.md', listing.replace('返信の送信を確かめる', '返信する'))
+                    self.assertIn('再送を促さず', self.invoke(code=1, options=options))
+                    self.write('today.md', '## やること'+chr(10)+'1. 返信する ‹action-items.md:1›')
+                    self.assertIn('再送を促さず', self.invoke(code=1, options=options))
+                    self.write('today.md', listing)
+
+    def test_pending_notice_does_not_create_another_draft(self):
+        self.write('notice.mjs', """
+import { judgeRule, withRuleDefaults } from './notices.mjs';
+import assert from 'node:assert/strict';
+const rule = withRuleDefaults({label:'sample', weekdays:['Mon'], from:'09:00', to:'17:00',
+  notifyTo:[], draftLine:'sample', lookaheadDays:1});
+const facts = [{kind:'appointment', start:'2032-03-01T09:00', end:'2032-03-01T10:00', title:'sample'}];
+const run = mails => judgeRule(rule, {today:'2032-03-01', facts, absent:/^absent$/, mails, marks:[]});
+const mail = {id:'a', sentYmd:'2032-03-01', text:'3/1'};
+const scheduled = run([{...mail, scheduled:true}]);
+assert.equal(scheduled.items[0].notified, null);
+assert.equal(scheduled.items[0].scheduled, 'a');
+assert.equal(scheduled.draft, null);
+assert.ok(run([]).draft);
+assert.equal(run([mail]).items[0].notified.id, 'a');
+""".replace('./notices.mjs', (ENGINE / 'notices.mjs').as_uri()))
+        subprocess.run(['node', 'notice.mjs'], cwd=self.root, env=self.env, check=True)
