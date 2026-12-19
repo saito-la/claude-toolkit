@@ -110,3 +110,133 @@ class Today(unittest.TestCase):
         self.assertIn('提出', output)
         self.assertIn('返信', output)
         self.assertNotIn('No.', output)
+
+    def collect_rows(self, rows, day='2032-03-01'):
+        (self.root / 'Projects').mkdir(exist_ok=True)
+        self.write('Projects/action-items.md', rows)
+        self.write('assistant.json', dict(credentialDir=str(self.root), workDoc=dict(id='sample', credential='fake.json'),
+                                          deadlineTasks=dict(credential='fake.json')))
+        self.write('fake.json', dict(expiry_date=10**13))
+        self.env['DAY'] = day
+        self.write('offline.mjs', """
+const day = process.env.DAY;
+const instant = Date.parse(day + 'T00:00:00Z');
+globalThis.Date = class extends Date {
+  constructor(...args) { super(...(args.length ? args : [instant])); }
+  static now() { return instant; }
+};
+const content = ['# Capture', '# 2w Schedule', day.replaceAll('-', '/'), '# Sink'].map(text => ({
+  paragraph: { paragraphStyle: { namedStyleType: 'HEADING_1' }, elements: [{ textRun: { content: text } }] }
+}));
+globalThis.fetch = async (url, opts) => {
+  if (opts.method && opts.method !== 'GET') throw Error(opts.method);
+  if (url.includes('docs.googleapis.com')) return Response.json({body: {content}});
+  if (url.includes('/users/@me/lists')) return Response.json({items: [{title: '締切', id: 'test'}]});
+  if (url.includes('/lists/test/tasks')) return Response.json({items: JSON.parse(process.env.SAMPLE_TASKS || '[]')});
+  throw Error(url);
+};
+""")
+        self.invoke('collect', options=('--import', './offline.mjs'))
+        return json.loads((self.root / 'data/candidates.json').read_text(encoding='utf-8'))['ledgers']
+
+    def test_restart_after_gap(self):
+        # 一覧から外した後に生成が中断。再開時は前回の一覧にない期日も拾う。
+        self.write('today.md', '# 2031-09-29')
+        data = self.collect_rows("""- [ ] 図案を送る（期限10/3）
+- [ ] 見本を提出する（10/9必着）
+- [ ] 色を決める（目安10/2）""", '2031-10-15')
+        self.assertEqual([r['deadline']['overdueDays'] for r in data['overdue']], [6, 12])
+        self.assertEqual(len(data['aims']), 1)
+
+    def test_contract_without_due_date(self):
+        # 複数の台帳にまたがる契約。受信一覧から省いた返事を引き継ぎ前に落とさない。
+        self.write('other_action_items.md', '- [ ] 印刷契約の条件を読む')
+        self.write('action-items.md', '- [ ] 版下の契約を発注係に渡す。準備に数週間かかる')
+        row = dict(path='action-items.md', line=1, text='契約を渡す', mail=dict(subject='印刷の回答', **{'from': 'desk'}))
+        self.write('data/candidates.json', dict(ledgers=dict(ballReturned=[row])))
+        before = """## やること
+1. 条件を読む ‹other_action_items.md:1›
+"""
+        self.write('today.md', before)
+        self.assertIn('返していない受信', self.invoke(code=1))
+        self.write('today.md', before + '2. 契約を渡す ‹action-items.md:1›')
+        self.invoke()
+
+    def test_two_deadlines(self):
+        data = self.collect_rows('- [ ] 2032-03-19までに表紙を選ぶ。3/31までに見本を送る（必着3/31）')
+        self.assertEqual([r['deadline']['ymd'] for r in data['upcoming']], ['2032-03-19', '2032-03-31'])
+        self.assertEqual(data['files'][0]['openCount'], 1)
+        before = """# 2032-03-01
+## やること
+1. 表紙を選ぶ ‹action-items.md:1›
+## 先の締切
+- 3/31（水） — 見本を送る ‹action-items.md:1›
+"""
+        self.write('today.md', before)
+        self.assertIn('2032-03-19', self.invoke(code=1))
+        self.write('today.md', before + '- 3/19（金） — （No.1）')
+        self.invoke()
+        output = self.invoke('deadline-tasks', options=('--import', './offline.mjs'))
+        self.assertIn('載せる期日 2 件', output)
+        for due in ['2032-03-19', '2032-03-31']:
+            self.assertIn('+ ' + due, output)
+
+    def test_meeting_different_sources(self):
+        # 同じ開催回の案内と続報。通の一致だけでは重複を検出できない境界を記録。
+        invite = '[案内](https://example.org/#all/1111111111111111)'
+        reply = '[続報](https://example.org/#all/2222222222222222)'
+        self.write('today.md', f"""## 受信トレイ
+1. 第8回読書会の出欠を回答する {invite}
+## やること
+2. 第8回読書会の欠席を登録する {reply}""")
+        self.assertNotIn('同じ出所', self.invoke())
+        self.write('today.md', f'## やること\n1. 第8回読書会の出欠を回答する {invite} {reply}')
+        self.invoke()
+
+    def test_morning_changes(self):
+        (self.root / 'Projects').mkdir()
+        self.write('today.md', """# 2032-03-01
+## やること
+1. 票を書く ‹action-items.md:1›
+2. 数を確かめる ‹action-items.md:2›
+3. 印刷する ‹action-items.md:3›
+4. 色を選ぶ ‹other_action_items.md:1›
+5. 納品する ‹action-items.md:5›
+6. 確認する ‹action-items.md:1,3›""")
+        self.write('data/today-refs.json', dict(day='# 2032-03-01', rows={
+            'action-items.md:1': '- [ ] 票を書く', 'action-items.md:2': '- [ ] 数を確かめる',
+            'action-items.md:3': '- [ ] 印刷する'}))
+        self.write('Projects/action-items.md', """- [ ] 分担の返事を確かめる
+- [ ] 提出を確かめる
+- [ ] 数を確かめる
+- [x] 印刷する
+- [x] 別件""")
+        self.invoke('evidence')
+        items = json.loads((self.root / 'data/evidence.json').read_text(encoding='utf-8'))['items']
+        for index, mark in enumerate(['要確認', 'ずれた', '閉じた', '要確認', '要確認', '要確認']):
+            self.assertIn(mark, items[index]['marks'])
+            if mark != '閉じた':
+                self.assertNotIn('閉じた', items[index]['marks'])
+
+    def test_missing_reference_keeps_task_and_marks_step(self):
+        self.collect_rows('- [ ] 期限3/19 見本を送る')
+        self.write('today.md', '# 2032-03-01')
+        self.env['SAMPLE_TASKS'] = json.dumps([dict(title='見本', id='x', status='needsAction',
+            notes='assistant-key: action-items.md@2032-03-19', due='2032-03-19')])
+        self.invoke('deadline-tasks', '--apply', options=('--import', './offline.mjs'))
+        steps = json.loads((self.root / 'data/steps.json').read_text(encoding='utf-8'))
+        self.assertIn('tasks', steps['2032-03-01'])
+
+    def test_ambiguous_dispatch(self):
+        self.write('assistant.json', dict(features=dict(pjLinks=True), pjLinks=dict(open='unused')))
+        self.write('today.md', """## やること
+1. 確認 [desk](pj://open?d=a&p=one) [desk](pj://open?d=b&p=two)""")
+        for args, code in [((), 1), (('--pick', 'desk'), 1), (('--pick', 'b'), 0)]:
+            result = subprocess.run(['node', str(ENGINE / 'dispatch.mjs'), '--item', '1', '--dry-run', *args],
+                                    cwd=self.root, env=self.env, input='理由：点検', capture_output=True, encoding='utf-8')
+            self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+            if code:
+                self.assertIn('--pick', result.stderr)
+                self.assertNotIn('開く先', result.stdout)
+            else:
+                self.assertIn('開く先：b', result.stdout)
