@@ -117,7 +117,7 @@ class Today(unittest.TestCase):
         self.write('assistant.json', dict(credentialDir=str(self.root), workDoc=dict(id='sample', credential='fake.json'),
                                           deadlineTasks=dict(credential='fake.json')))
         self.write('fake.json', dict(expiry_date=10**13))
-        self.env['DAY'] = day
+        self.env.update(DAY=day, TZ='Asia/Tokyo')
         self.write('offline.mjs', """
 const day = process.env.DAY;
 const instant = Date.parse(day + 'T00:00:00Z');
@@ -152,7 +152,7 @@ globalThis.fetch = async (url, opts) => {
         # 複数の台帳にまたがる契約。受信一覧から省いた返事を引き継ぎ前に落とさない。
         self.write('other_action_items.md', '- [ ] 印刷契約の条件を読む')
         self.write('action-items.md', '- [ ] 版下の契約を発注係に渡す。準備に数週間かかる')
-        row = dict(path='action-items.md', line=1, text='契約を渡す', mail=dict(subject='印刷の回答', **{'from': 'desk'}))
+        row = dict(path='action-items.md', line=1, text='契約を渡す', mail={'subject': '印刷の回答', 'from': 'desk'})
         self.write('data/candidates.json', dict(ledgers=dict(ballReturned=[row])))
         before = """## やること
 1. 条件を読む ‹other_action_items.md:1›
@@ -178,8 +178,18 @@ globalThis.fetch = async (url, opts) => {
         self.invoke()
         output = self.invoke('deadline-tasks', options=('--import', './offline.mjs'))
         self.assertIn('載せる期日 2 件', output)
-        for due in ['2032-03-19', '2032-03-31']:
-            self.assertIn('+ ' + due, output)
+        self.assertIn('+ 2032-03-19 表紙を選ぶ', output)
+        self.assertIn('+ 2032-03-31 見本を送る', output)
+        self.assertNotIn('+ 2032-03-31 表紙を選ぶ', output)
+
+    def test_request_dates_are_not_deadlines(self):
+        data = self.collect_rows('- [ ] 初校（依頼 3/8・期限 2032-03-12）、再校（依頼 3/12・期限 2032-03-20）', '2032-03-15')
+        self.assertEqual([r['deadline']['ymd'] for r in data['overdue']], ['2032-03-12'])
+        self.assertEqual([r['deadline']['ymd'] for r in data['upcoming']], ['2032-03-20'])
+
+    def test_reason_for_deadline(self):
+        data = self.collect_rows('- [ ] 掲示を外す。期限 2032-03-14（掲示の期限が 2032-03-13 のため）')
+        self.assertEqual([r['deadline']['ymd'] for r in data['upcoming']], ['2032-03-14'])
 
     def test_meeting_different_sources(self):
         # 同じ開催回の案内と続報。通の一致だけでは重複を検出できない境界を記録。

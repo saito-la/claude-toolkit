@@ -549,11 +549,11 @@ function ymdOf([y, mo, d], today) {
 
 /**
  * 期限語に隣接する日付を期限として返す。「X までに」は日付が前に来るので前だけを見る。
- * 1行に期限が複数あるときは最も遅いものを採る（内部の締切を経た最終の期限が、その行の期限）。
+ * 外部の期日は日付ごとに残す。目安だけの行は従来どおり最後の目安を採る。
  * overdueDays は今日から期限を引いた日数で、正が超過、0 が今日、負が残り日数。
  * kind は external（外部から設定された期限）か self（「目安」「目標日」「目標：」で書いた、自分で決めた日付）。
  */
-function deadlineOf(masked, tokens, today) {
+function deadlinesOf(masked, tokens, today) {
   const picks = [];
   for (const w of masked.matchAll(new RegExp(DEADLINE_RE, 'g'))) {
     const ws = w.index, we = ws + w[0].length;
@@ -561,19 +561,27 @@ function deadlineOf(masked, tokens, today) {
     for (const t of tokens) {
       if (w[0] === 'までに' && t.s >= we) continue;
       const dist = t.e <= ws ? ws - t.e : t.s >= we ? t.s - we : 0;
-      if (dist <= DEADLINE_REACH && (!best || dist < best.dist)) best = { ...t, dist };
+      // 「依頼 4/1・期限 4/5」のように同距離なら、区切りをまたがない日付を優先する。
+      const gap = t.e <= ws ? masked.slice(t.e, ws) : masked.slice(we, t.s);
+      const separated = /[・、。；]/.test(gap);
+      if (dist <= DEADLINE_REACH && (!best || dist < best.dist || (dist === best.dist && best.separated && !separated))) {
+        best = { ...t, dist, separated };
+      }
     }
-    if (best) picks.push({ token: best.token, at: best.s, ymd: ymdOf(best.parts, today), kind: SELF_GOAL_RE.test(w[0]) ? 'self' : 'external' });
+    if (!best) continue;
+    // 既に期日があり、その理由を括弧内で「…の期限が X のため」と補った日付は行動の期日にしない。
+    if (picks.some((p) => p.kind === 'external') && /[（(][^（）()。]*の$/.test(masked.slice(0, ws))
+        && /^が\s*$/.test(masked.slice(we, best.s)) && /^\s*のため/.test(masked.slice(best.e))) continue;
+    picks.push({ token: best.token, at: best.s, ymd: ymdOf(best.parts, today), kind: SELF_GOAL_RE.test(w[0]) ? 'self' : 'external' });
   }
   // 目安が指した日付は、近くの期限語が同じ日付を指しても期日にしない（「期限を見直す（目安 11/13）」）
   const selfAt = new Set(picks.filter((p) => p.kind === 'self').map((p) => p.at));
   for (let i = picks.length - 1; i >= 0; i--) if (picks[i].kind === 'external' && selfAt.has(picks[i].at)) picks.splice(i, 1);
-  if (!picks.length) return null;
-  // 外部期限があればそれを採る（目安より外部期限の方が行の期限として重い）。無ければ目安
   const ext = picks.filter((p) => p.kind === 'external');
-  const last = (ext.length ? ext : picks).sort((a, b) => b.ymd.localeCompare(a.ymd))[0];
-  const { at, ...pick } = last;
-  return { ...pick, overdueDays: daysBetween(last.ymd, today) };
+  const selected = ext.length ? ext : picks.sort((a, b) => b.ymd.localeCompare(a.ymd)).slice(0, 1);
+  const unique = new Map(selected.map(({ token, ymd, kind }) =>
+    [ymd, { token, ymd, kind, overdueDays: daysBetween(ymd, today) }]));
+  return [...unique.values()].sort((a, b) => a.ymd.localeCompare(b.ymd));
 }
 
 const LEDGER_PATHS = ledgerPaths(CFG.ledgers.roots, CFG.ledgers.exclude);
@@ -620,7 +628,9 @@ function collectLedgers(today) {
         deadlineCandidate: hasDeadlineWord && tokens.length > 0,
         text,
       };
-      const deadline = item.deadlineCandidate ? deadlineOf(masked, tokens, today) : null;
+      // 行は増やさず、従来の deadline で最初の期日を読めるようにする
+      const [deadline, ...rest] = item.deadlineCandidate ? deadlinesOf(masked, tokens, today) : [];
+      if (rest.length) item.additionalDeadlines = rest;
       if (deadline) item.deadline = deadline;
       items.push(item);
     });
@@ -635,8 +645,8 @@ function collectLedgers(today) {
     }
   }
   // 期日（kind が external）を持つ未完了の行だけを数える。目安（self）は過ぎても警報を出さない（docs/design.md「期限の扱い」）
-  const rows = (pred) => ledgers.flatMap((l) => l.items.filter((it) => it.deadline && pred(it.deadline))
-    .map(({ line, section, deadline, text }) => ({ path: l.path, line, section, deadline, text })));
+  const rows = (pred) => ledgers.flatMap((l) => l.items.flatMap(({ line, section, deadline, additionalDeadlines = [], text }) =>
+    deadline ? [deadline, ...additionalDeadlines].filter(pred).map((d) => ({ path: l.path, line, section, deadline: d, text })) : []));
   // 期限を過ぎた未完了の行。today.md の「やること」に【期限超過】の札を付けて出す。位置は重要度で決める（docs/design.md「今日の順の付け方」）。
   // 重要度が同じなら過ぎたばかりのものほど取り返しが利くので、超過日数の短い順に並べる
   const overdue = rows((d) => d.kind === 'external' && d.overdueDays > 0)
@@ -688,7 +698,7 @@ function collectKeepInMind(today) {
           const text = m[2].trim();
           const masked = text.replace(NOT_DEADLINE_RE, (x) => '＿'.repeat(x.length));
           const tokens = dateTokensOf(text);
-          const deadline = DEADLINE_RE.test(masked) && tokens.length ? deadlineOf(masked, tokens, today) : null;
+          const deadline = DEADLINE_RE.test(masked) && tokens.length ? deadlinesOf(masked, tokens, today)[0] : null;
           open.push({ line: i + 1, blocked: m[1] === '!', text, ...(deadline ? { deadline } : {}) });
         });
         const ext = open.filter((o) => o.deadline?.kind === 'external').sort((a, b) => a.deadline.ymd.localeCompare(b.deadline.ymd));

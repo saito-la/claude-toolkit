@@ -7,7 +7,7 @@
  * インスタンスのフォルダで実行する。設定の features.pjLinks が true のときだけ動く。
  *
  * --item N は today.md の「やること」「2分で済むこと」の N 番を使う（番号は両節で通し）。項目の pj リンク（linkify-today.mjs が作る）から
- * プロジェクトと依頼文を取る。リンクが複数あれば最初のものを使い、--pick で選び直せる。
+ * プロジェクトと依頼文を取る。リンクが複数あれば --pick で1つ選ぶか、--project で開く先を指定する。
  * リンクの無い項目（メールだけが出所の項目）は --project が要り、依頼文は項目の本文から組み立てる。
  * 標準入力は必須で、「理由」の節（なぜこの依頼を出すことになったか）を含める。無ければ開かずに止まる。
  * --item では項目の本文の後ろに足し、--project だけのときは依頼文そのものにする。
@@ -73,8 +73,20 @@ if (ITEM) {
     return { label, project: q.get('d'), prompt: q.get('p') };
   });
   if (links.length > 1) console.error(`この項目のリンク：${links.map((l) => `${l.label}（${l.project}）`).join('、')}`);
-  const chosen = PICK ? links.find((l) => l.label === PICK || l.project === PICK) : links[0];
-  if (PICK && !chosen) { console.error(`--pick ${PICK} に当たるリンクが無い`); process.exit(1); }
+  const matches = PICK ? links.filter((l) => l.label === PICK || l.project === PICK) : links;
+  if (argv.includes('--pick') && (!PICK || PROJECT || matches.length !== 1)) {
+    console.error('--pick にはリンクを1つに絞れる名前かパスを指定する。--project とは併用しない');
+    process.exit(1);
+  }
+  if (!PROJECT && matches.length > 1) {
+    console.error('リンクが複数ある。--pick で1つ選ぶか --project で開く先を指定する');
+    process.exit(1);
+  }
+  const [chosen] = matches;
+  if (!PROJECT && chosen && (!chosen.project || !chosen.prompt)) {
+    console.error('リンクに開く先か依頼文が無い');
+    process.exit(1);
+  }
 
   if (chosen && !PROJECT) {
     PROJECT = chosen.project;

@@ -19,7 +19,7 @@
  * なり、載り続ける（2026-11-08、11/4 08:31 に足された行に 08:38 の返信と 08:49 の続報があり、4日間「変化なし」で載った）。
  * 台帳の行を直せば起点も進むので、印が消える。
  * Gmail の ID もアドレスも持たない項目（台帳の行だけの項目を含む）は、送受信を機械で確かめられないので「鍵なし」を付け、「変化なし」と分ける。
- * 印は 閉じた・ずれた・送った・予約した・下書き・届いた・鍵なし・変化なし の組み合わせ。「下書き」は Gmail の未送信の下書きで、
+ * 印は 閉じた・要確認・ずれた・送った・予約した・下書き・届いた・鍵なし・変化なし の組み合わせ。「下書き」は Gmail の未送信の下書きで、
  * 項目が求める送信が済んだ証拠にはならない。送るべき項目に「下書き」だけが付いていれば、まだ送っていない。
  * 結果は data/evidence.json にも書く。
  */
@@ -63,7 +63,10 @@ lines.forEach((text) => {
 });
 
 let snap = {};
-try { snap = JSON.parse(readFileSync(INST.file('data', 'today-refs.json'), 'utf8')).rows || {}; } catch {}
+try {
+  const saved = JSON.parse(readFileSync(INST.file('data', 'today-refs.json'), 'utf8'));
+  if (saved.day === lines[0].trim()) snap = saved.rows || {};
+} catch {}
 
 // Gmail の設定が無ければ、メールは見ずに台帳の行だけを見る
 const token = GMAIL ? await tokenOf(GMAIL.credential) : null;
@@ -109,6 +112,30 @@ async function laterWith(addr, startMs) {
   return addrCache.get(key);
 }
 
+// 行番号は動く。控えの本文と照合できたチェックだけを完了の根拠にする。
+function ledgerState(path, n) {
+  const file = `${PROJECTS}/${path}`;
+  const pinned = snap[`${path}:${n}`];
+  const unknown = (reason) => ({ mark: '要確認', note: `${path}:${n} ${reason}` });
+  let rows;
+  try { rows = readFileSync(file, 'utf8').split(/\r?\n/); }
+  catch (e) { return unknown(`台帳を読めない（${e.code}）`); }
+  if (!/^\s*- \[[ !]\]\s+/.test(pinned ?? '')) return unknown('未処理の行の控えが無い');
+  if (rows[n - 1] === pinned) return { file, line: n, row: pinned };
+  const moved = rows.indexOf(pinned);
+  if (moved !== -1) {
+    if (rows.lastIndexOf(pinned) !== moved) return unknown('同じ本文が複数ある');
+    return { file, line: moved + 1, row: pinned, mark: 'ずれた', note: `${path}:${n} → ${moved + 1}` };
+  }
+  const checked = pinned.trimEnd().replace(/- \[[ !]\]/, '- [x]');
+  const matches = rows.filter((r) => {
+    const line = r.trimEnd().replace(/- \[X\]/, '- [x]');
+    return line === checked || line.startsWith(checked + ' 済み：');
+  });
+  if (matches.length === 1) return { mark: '閉じた', note: `${path}:${n} の本文と完了印を確認` };
+  return unknown('控えの本文と照合できない。変更・移動・退避先を確かめる');
+}
+
 const out = [];
 for (const it of items) {
   const marks = new Set();
@@ -116,18 +143,13 @@ for (const it of items) {
   const keys = { ids: new Set([...it.text.matchAll(/#all\/([0-9a-f]{16})/g)].map((m) => m[1])), addrs: new Set() };
   let startMs = sinceMs;
   const refs = refsOf(it.text);
-  for (const { path, n } of refs) {
-    const file = `${PROJECTS}/${path}`;
-    if (!existsSync(file)) { marks.add('閉じた'); notes.push(`${path} が無い`); continue; }
-    const rows = readFileSync(file, 'utf8').split(/\r?\n/);
-    let row = rows[n - 1] || '';
-    const pinned = snap[`${path}:${n}`];
-    if (pinned !== undefined && row !== pinned) {
-      const moved = rows.findIndex((r) => r === pinned);
-      if (moved === -1) { marks.add('閉じた'); notes.push(`${path}:${n} の行が無くなった`); continue; }
-      marks.add('ずれた'); notes.push(`${path}:${n} → ${moved + 1}`); row = rows[moved];
-    } else if (!/^\s*- \[[ !]\]/.test(row)) { marks.add('閉じた'); notes.push(`${path}:${n} は未処理の行ではない`); continue; }
-    const at = lineWritten(file, rows.indexOf(row) + 1);
+  const states = refs.map(({ path, n }) => ledgerState(path, n));
+  const allClosed = states.length > 0 && states.every((s) => s.mark === '閉じた');
+  for (const { file, line, row, mark, note } of states) {
+    if (mark) marks.add(mark === '閉じた' && !allClosed ? '要確認' : mark);
+    if (note) notes.push(note);
+    if (!row) continue;
+    const at = lineWritten(file, line);
     if (at && at < startMs) { startMs = at; notes.push(`起点を台帳の行を書いた ${new Date(at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} に戻した`); }
     for (const m of row.matchAll(/(?<![0-9a-f])([0-9a-f]{16})(?![0-9a-f])/g)) keys.ids.add(m[1]);
     for (const m of row.matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)) keys.addrs.add(m[0].toLowerCase());

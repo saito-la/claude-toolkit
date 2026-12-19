@@ -51,9 +51,6 @@ export async function listTasks(token, listId, { dueMin, dueMax, showCompleted =
 export const insertTask = (token, listId, { title, notes, due }) =>
   call(token, 'POST', `/lists/${encodeURIComponent(listId)}/tasks`, { title, notes, due: `${due}T00:00:00.000Z` });
 
-export const completeTask = (token, listId, id) =>
-  call(token, 'PATCH', `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(id)}`, { status: 'completed' });
-
 // 完了を取り消す。completed を消さないと未完了に戻らない
 export const reopenTask = (token, listId, id) =>
   call(token, 'PATCH', `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(id)}`, { status: 'needsAction', completed: null });

@@ -7,7 +7,7 @@
  * 予定表には出ない。2w Schedule には doc-2w.mjs がこのタスクを「締切」の行として各日の先頭に入れる。
  *
  * Usage（インスタンスのフォルダで実行する）:
- *   node deadline-tasks.mjs                   # dry-run（足す・閉じるタスクを表示するだけ）
+ *   node deadline-tasks.mjs                   # dry-run（足すタスクを表示するだけ）
  *   node deadline-tasks.mjs --apply
  *   node deadline-tasks.mjs --reopen [--apply] # 完了済みのうち today.md がまだ指しているものを未完了に戻す
  *
@@ -15,13 +15,8 @@
  *   - 「直近の締切」「先の締切」の行
  *   - 番号付きの項目が参照する台帳の外部の期日（data/candidates.json の ledgers.upcoming）。締切の節からの番号参照は重ねて数えない
  *   - 同じ期日・同じ台帳の行のタスクが既にあれば足さない（完了済みも含む。使い手が予定表で完了にしたものを戻さない）
- * 完了にするもの：
- *   - このスクリプトが作ったタスク（notes に assistant-key の行がある）のうち、today.md のどの節からも参照が消えたもの。
- *     参照が残っているかは、today.md の台帳の参照（行）を candidates.json で期日に引き、鍵（台帳のパス@期日）で照らす。
- *     「やること」へ移った行、【期限超過】で残る行、ほかの節に移った行は残す
- *   - candidates.json が今日のものでなければ、行を期日に引けないので、同じ台帳がどこかで参照されていれば残す
- *   - 手で作ったタスクには触らない。消さない（完了にするだけ）
- *   - today.md の見出しの日付が今日でなければ止まる（古い一覧で閉じてしまわないため）
+ * 一覧からの消失は完了の証拠にならない。鍵は同じ台帳・同じ日の複数の行をまとめるため、
+ * 1行の完了からもタスク全体の完了は判断できない。完了は使い手が予定表で付ける。
  * --reopen は、締切の節しか見ていなかった版（2026-11-08〜11-18）が「やること」へ移った行を完了にしたものを戻すためにある。
  * 使い手が予定表で完了にしたタスクとは区別できないので、dry-run の一覧（完了にした時刻つき）を見て使い手が決める。
  *
@@ -30,16 +25,15 @@
  */
 import { readFileSync, existsSync } from 'fs';
 import { instance } from './lib/instance.mjs';
-import { refsOf, TODO_SECTIONS, canonSection } from './today-refs.mjs';
+import { refsOf, deadlineEntry, TODO_SECTIONS, canonSection } from './today-refs.mjs';
 import { itemNumbers, numberedItems } from './lib/forecast.mjs';
-import { tasksToken, findList, listTasks, insertTask, completeTask, reopenTask, dueOf, keyOf, KEY_PREFIX } from './lib/tasks.mjs';
+import { tasksToken, findList, listTasks, insertTask, reopenTask, dueOf, keyOf, KEY_PREFIX } from './lib/tasks.mjs';
 import { markStep } from './lib/steps.mjs';
 
 const INST = instance();
 const CFG = INST.cfg.deadlineTasks;
 const APPLY = process.argv.includes('--apply');
 const REOPEN = process.argv.includes('--reopen');
-const SECTIONS = ['直近の締切', '先の締切'];
 
 if (!CFG?.credential) {
   console.log('deadlineTasks.credential が無いので、締切をタスクに載せない（README.md「3. 設定」）');
@@ -67,20 +61,26 @@ if (head !== today) {
 }
 
 // 台帳の行 → 外部の期日。candidates.json が今日のものでなければ null（行を期日に引けない）
-let dueOfLine = null;
+let duesOfLine = null;
 const candPath = INST.file('data', 'candidates.json');
 if (existsSync(candPath)) {
   const c = JSON.parse(readFileSync(candPath, 'utf8'));
   if (c.today === today) {
-    dueOfLine = new Map();
+    duesOfLine = new Map();
     for (const r of [...(c.ledgers?.overdue ?? []), ...(c.ledgers?.upcoming ?? [])]) {
-      if (r.deadline?.kind === 'external') dueOfLine.set(`${r.path}:${r.line}`, r.deadline.ymd);
+      if (r.deadline?.kind !== 'external') continue;
+      const key = `${r.path}:${r.line}`;
+      if (!duesOfLine.has(key)) duesOfLine.set(key, new Set());
+      duesOfLine.get(key).add(r.deadline.ymd);
     }
   }
 }
-if (!dueOfLine) console.log(`⚠ data/candidates.json が今日（${today}）のものでない。「やること」の期日は足さず、台帳がどこかで参照されている限り閉じない`);
+if (!duesOfLine) console.log(`⚠ data/candidates.json が今日（${today}）のものでない。「やること」の期日は足さない`);
 
+const datesOf = (r) => [...(duesOfLine?.get(`${r.path}:${r.n}`) ?? [])];
 const wanted = [];
+const fromTodos = [];
+const named = new Set();
 const add = (w) => {
   // 同じ台帳・同じ期日の行が2つ以上あれば1件のタスクにまとめる
   const same = wanted.find((x) => x.key === w.key);
@@ -98,39 +98,41 @@ for (const line of lines) {
   const refs = refsOf(line);
   for (const r of refs) {
     refPaths.add(r.path);
-    const due = dueOfLine?.get(`${r.path}:${r.n}`);
-    if (!due) continue;
-    const key = `${r.path}@${due}`;
-    liveKeys.add(key);
-    if (TODO_SECTIONS.includes(section) && due >= today) add({ due, title: titleOfTodo(line), key, ref: r });
+    for (const due of datesOf(r)) {
+      const key = `${r.path}@${due}`;
+      liveKeys.add(key);
+      if (TODO_SECTIONS.includes(section) && due >= today) fromTodos.push({ due, title: titleOfTodo(line), key, ref: r });
+    }
   }
-  if (!SECTIONS.includes(section)) continue;
-  // 「- 11/12（木）正午 — 〇〇を出す [台帳](pj://…)」
-  const m = line.match(/^- (\d{1,2})\/(\d{1,2})（[^）]*）\s*([^—]*?)\s*—\s*(.+)$/);
-  if (!m) continue;
-  const md = `${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  const entry = deadlineEntry(section, line);
+  if (!entry) continue;
+  const { md, time, target } = entry;
+  let action = clean(target);
   // 番号だけの締切は、台帳から既に拾う期日を除き、参照先の項目名で登録する。
-  const target = m[4].trim();
   if (/^（No\.\d+）$/.test(target)) {
     const row = byNo.get(itemNumbers(target)[0]);
     if (!row) throw new Error('締切の参照先が無い: ' + target);
     const sources = refsOf(row);
-    if (sources.some((r) => dueOfLine?.get(r.path + ':' + r.n)?.slice(5) === md)) continue;
-    if (!dueOfLine && sources.length) continue;
-    m[4] = titleOfTodo(row);
+    if (sources.some((r) => datesOf(r).some((due) => due.slice(5) === md))) continue;
+    if (!duesOfLine && sources.length) continue;
+    action = titleOfTodo(row);
   }
   const ref = refs[0];
   // 台帳に年付きで書いた期日があればその年を採る（半年より先の M/D を前の年に読まないため）
-  const fromLedger = ref && dueOfLine?.get(`${ref.path}:${ref.n}`);
-  const due = fromLedger?.slice(5) === md ? fromLedger : ymdOf(+m[1], +m[2]);
-  const action = clean(m[4]);
+  const fromLedger = ref && datesOf(ref).find((d) => d.slice(5) === md);
+  const due = fromLedger ?? ymdOf(...md.split('-').map(Number));
   // 鍵は台帳のパスと期日。行番号は台帳の編集でずれ、文言は毎日書き直されるので鍵にしない
   const key = ref ? `${ref.path}@${due}` : `${due} ${action.slice(0, 30)}`;
   liveKeys.add(key);
-  add({ due, title: m[3] ? `${action}（${m[3]}）` : action, key, ref });
+  if (ref) named.add(`${ref.path}:${ref.n}@${due}`);
+  add({ due, title: time ? `${action}（${time}）` : action, key, ref });
+}
+// 同じ行でも期日ごとに行動が違う。締切の節に行動が明記されていればその題名を優先する。
+for (const w of fromTodos) {
+  if (!named.has(`${w.ref.path}:${w.ref.n}@${w.due}`)) add(w);
 }
 // 鍵が today.md のどこかに残っているか。candidates.json が古ければ、台帳がどこかで参照されていれば残っているとみなす
-const isLive = (key) => liveKeys.has(key) || (!dueOfLine && refPaths.has(key.split('@')[0]));
+const isLive = (key) => liveKeys.has(key) || (!duesOfLine && refPaths.has(key.split('@')[0]));
 
 // ── タスクと突き合わせる ─────────────────────────────────
 const token = await tasksToken(CFG.credential);
@@ -151,12 +153,10 @@ if (REOPEN) {
 
 const byKey = new Map(ours.map((t) => [keyOf(t), t]));
 const toAdd = wanted.filter((w) => !byKey.has(w.key) && w.due >= today);
-const toClose = ours.filter((t) => t.status !== 'completed' && !isLive(keyOf(t)));
 
 console.log(`📌 載せる期日 ${wanted.length} 件 / タスクリスト「${CFG.list}」${listId ? `${tasks.length} 件` : '（まだ無い）'}`);
 for (const w of toAdd) console.log(`  + ${w.due} ${w.title}`);
-for (const t of toClose) console.log(`  ✓ ${dueOf(t)} ${t.title}（today.md のどこからも参照が消えたので完了にする）`);
-if (!toAdd.length && !toClose.length) { console.log('✅ 変更なし'); if (APPLY) markStep('tasks'); process.exit(0); }
+if (!toAdd.length) { console.log('✅ 変更なし'); if (APPLY) markStep('tasks'); process.exit(0); }
 if (!APPLY) { console.log('\n（dry-run。書き込むには --apply）'); process.exit(0); }
 
 for (const w of toAdd) {
@@ -167,6 +167,5 @@ for (const w of toAdd) {
   ].filter(Boolean).join('\n');
   await insertTask(token, listId, { title: w.title, notes, due: w.due });
 }
-for (const t of toClose) await completeTask(token, listId, t.id);
 markStep('tasks');
-console.log(`✅ タスクを ${toAdd.length} 件足し、${toClose.length} 件を完了にした`);
+console.log(`✅ タスクを ${toAdd.length} 件足した`);

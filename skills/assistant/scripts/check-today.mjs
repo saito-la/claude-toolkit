@@ -29,7 +29,7 @@
  * 問題があれば終了コード1を返す。
  */
 import { readFileSync, writeFileSync, existsSync } from 'fs';
-import { refsOf, TODO_SECTIONS, QUICK, INBOX, DRAFTS, FORECAST, canonSection } from './today-refs.mjs';
+import { refsOf, deadlineEntry, TODO_SECTIONS, QUICK, INBOX, DRAFTS, FORECAST, canonSection } from './today-refs.mjs';
 import { itemNumbers, parseForecast, REASON_KINDS } from './lib/forecast.mjs';
 import { instance, PROJECTS } from './lib/instance.mjs';
 import { accessToken as tokenOf } from './lib/google.mjs';
@@ -187,8 +187,27 @@ if (notes.length) console.log(`ℹ 続報・直した参照（中身を読んで
 try {
   const cand = JSON.parse(readFileSync(INST.file('data', 'candidates.json'), 'utf8'));
   const seen = new Set(items.filter((x) => x.section !== FORECAST).flatMap((x) => refsOf(x.text).map((r) => `${r.path}:${r.n}`)));
-  for (const u of (cand.ledgers?.upcoming || []).filter((x) => x.deadline?.kind !== 'self')) {
-    if (!seen.has(`${u.path}:${u.line}`)) problems.push(`  期限 ${u.deadline.ymd} の行が today.md に無い: ${u.path} ${u.line}行 ${u.text.replace(/\*\*/g, '').slice(0, 40)}`);
+  // 複数の期日がある行は、参照の有無だけでは一部の欠落を見逃す。締切の番号参照もたどる。
+  const byNo = new Map(items.filter((it) => TODO_SECTIONS.includes(it.section) && /^\d+\./.test(it.text))
+    .map((it) => [parseInt(it.text, 10), refsOf(it.text)]));
+  const listed = new Set();
+  for (const it of items) {
+    const entry = deadlineEntry(it.section, it.text);
+    if (!entry) continue;
+    const refs = [...refsOf(entry.target), ...itemNumbers(entry.target).flatMap((n) => byNo.get(n) ?? [])];
+    for (const r of refs) listed.add(`${r.path}:${r.n}@${entry.md}`);
+  }
+  const upcoming = (cand.ledgers?.upcoming ?? []).filter((u) => u.deadline?.kind === 'external');
+  const counts = new Map();
+  for (const u of [...upcoming, ...(cand.ledgers?.overdue ?? [])]) {
+    const key = `${u.path}:${u.line}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  for (const u of upcoming) {
+    const key = `${u.path}:${u.line}`;
+    if (!seen.has(key) || (counts.get(key) > 1 && !listed.has(`${key}@${u.deadline.ymd.slice(5)}`))) {
+      problems.push(`  期限 ${u.deadline.ymd} の行が today.md に無い: ${u.path} ${u.line}行 ${u.text.replace(/\*\*/g, '').slice(0, 40)}`);
+    }
   }
   // 6. 返していない受信を引く台帳の行（ledgers.ballReturned）。同じ台帳の行に ID が複数あれば1回だけ言う
   const told = new Set();

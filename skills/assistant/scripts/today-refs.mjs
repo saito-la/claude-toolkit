@@ -23,6 +23,14 @@ export const FORECAST = '今日の見立て';
 export const TODO_SECTIONS = [INBOX, DRAFTS, 'やること', QUICK];
 export const canonSection = (title) => (title.startsWith(INBOX) ? INBOX : title.startsWith(DRAFTS) ? DRAFTS : title.startsWith(FORECAST) ? FORECAST : title);
 
+// 締切の点検とタスク登録で同じ書式を読む。
+export function deadlineEntry(section, line) {
+  if (!['直近の締切', '先の締切'].includes(section)) return null;
+  const m = line.match(/^- (\d{1,2})\/(\d{1,2})（[^）]*）\s*([^—]*?)\s*—\s*(.+)$/);
+  if (!m) return null;
+  return { md: `${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`, time: m[3], target: m[4].trim() };
+}
+
 const expand = (list) => list.split(/[・、,]/).flatMap((part) => {
   const [a, b] = part.trim().split(/[〜-]/).map(Number);
   return Number.isFinite(a) ? Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i) : [];
