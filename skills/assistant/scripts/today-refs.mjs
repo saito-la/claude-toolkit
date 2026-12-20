@@ -23,6 +23,13 @@ export const FORECAST = '今日の見立て';
 export const TODO_SECTIONS = [INBOX, DRAFTS, 'やること', QUICK];
 export const canonSection = (title) => (title.startsWith(INBOX) ? INBOX : title.startsWith(DRAFTS) ? DRAFTS : title.startsWith(FORECAST) ? FORECAST : title);
 
+export function overdueReview(input, items) {
+  const seen = new Set(items.filter(i => i.section !== FORECAST)
+    .flatMap(i => refsOf(i.text).map(r => r.path + ':' + r.n)));
+  return (input.ledgers?.overdue || []).filter(r => r.deadline?.kind === 'external')
+    .map(r => ({ ...r, missing: !seen.has(r.path + ':' + r.line) }));
+}
+
 // 締切の点検とタスク登録で同じ書式を読む。
 export function deadlineEntry(section, line) {
   if (!['直近の締切', '先の締切'].includes(section)) return null;

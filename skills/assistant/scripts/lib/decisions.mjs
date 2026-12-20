@@ -1,0 +1,149 @@
+// 確定した作業稿を読むだけ。判断を正本や期限の照合に逆流させない。
+import { createHash } from 'node:crypto';
+import { canonSection, TODO_SECTIONS, refsOf, deadlineEntry, overdueReview } from '../today-refs.mjs';
+import { itemNumbers } from './forecast.mjs';
+import { minutesOf, stripLinks } from './today-actions.mjs';
+
+export const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const normalize = s => s.normalize('NFC').trim().replace(/^\s*-\s*\[[ !]\]\s*/, '').replace(/\s+/gu, ' ');
+const clean = s => normalize(stripLinks(s).replace(/^(?:-|\d+\.)\s*/, '')
+  .replace(/^【(?:本日必須|最優先|期限超過)】/, '').replace(/（約?[\d時間分]+）/g, ''));
+const unique = a => [...new Set(a)].sort();
+export const ledgerKey = (path, row) => 'ledger:' + path + ':' + hash(normalize(row));
+const dayAfter = (date, days) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10);
+
+function sources(input, rows) {
+  const messages = new Map();
+  const state = input.mailState || {};
+  for (const m of [...input.gmail?.messages || [], ...input.drafts?.items || [],
+    ...input.sent?.messages || [], ...state.ledgerRows || []]) {
+    if (m.id && m.threadId) messages.set(m.id, m.threadId);
+  }
+  const calendar = [...input.calendar?.events || [], ...input.calendar?.upcoming || []];
+  return line => {
+    const keys = [], labels = [], news = [], dates = [];
+    const refs = refsOf(line);
+    const mail = [...line.matchAll(/#(?:all\/|drafts\?compose=)([a-zA-Z0-9_-]+)/g)].map(m => m[1]);
+    for (const { path, n } of refs) {
+      const raw = rows[path + ':' + n];
+      labels.push(path + ' ' + n + '行');
+      if (raw) keys.push(ledgerKey(path, raw));
+      else keys.push('text:' + hash([path, clean(line)]));
+      for (const r of state.ledgerRows || []) if (r.path === path && r.line === n) mail.push(r.id);
+      for (const pool of [input.ledgers?.upcoming, input.ledgers?.overdue]) {
+        for (const r of pool || []) if (r.path === path && r.line === n && r.deadline?.kind === 'external')
+          dates.push(r.deadline.ymd);
+      }
+    }
+    for (const id of mail) {
+      const thread = messages.get(id);
+      keys.push(thread ? 'thread:' + thread : 'message:' + id);
+      news.push(...(state.threads?.[thread]?.inbox || []));
+      if (line.includes('#all/' + id)) news.push(id);
+    }
+    const explicit = line.match(/<!-- event:([a-zA-Z0-9_-]+) -->/)?.[1];
+    const matches = calendar.filter(e => e.eventId && (explicit ? e.eventId === explicit :
+      !keys.length && e.title && line.includes(e.title) && e.start && line.includes(e.start)));
+    if (matches.length === 1) {
+      keys.push('event:' + matches[0].eventId);
+      labels.push(matches[0].title);
+    }
+    for (const m of line.matchAll(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g)) labels.push(m[1]);
+    const memo = line.match(/<!-- memo:(capture|recent):(\d+):(\d+) -->/);
+    const text = memo && input.kyo?.[memo[1]]?.blocks.find(b => b.order === +memo[2])?.lines[+memo[3]-1]?.text;
+    if (text) {
+      keys.push('memo:' + hash(normalize(text)));
+      labels.push('作業用の文書 ' + memo[2] + '番 ' + memo[3] + '行');
+    }
+    if (!keys.length) keys.push('text:' + hash(clean(line)));
+    const start = line.match(/<!-- start:(\d{4}-\d\d-\d\d) -->/)?.[1];
+    return { keys: unique(keys), news: unique(news), dates, start, labels: unique(labels) };
+  };
+}
+
+export function board(source, visible, input = {}, rows = {}) {
+  const day = source.split('\n')[0].match(/\d{4}-\d\d-\d\d/)?.[0];
+  if (!day || input.today && input.today !== day) throw Error('日付の不一致');
+  const initial = new Set([...visible.split('<details>')[0].matchAll(/^(\d+)\. /gm)].map(m => +m[1]));
+  const lookup = sources(input, rows);
+  const groups = new Map(), deadlines = [], reasons = new Map(), labels = new Map(), entries = [];
+  let section, current;
+  for (const line of source.split(/\r?\n/)) {
+    if (line.startsWith('## ')) {
+      section = canonSection(line.slice(3).trim());
+      current = null;
+      continue;
+    }
+    if (section === '掲載判定') {
+      const [label, ...numbers] = line.split(/ +/);
+      for (const n of numbers) labels.set(+n, label);
+    }
+    if (section === '今日の見立て' || section === '今日着手する')
+      for (const n of itemNumbers(line)) reasons.set(n, clean(line));
+    if (/^(\d+\.|-) /.test(line)) entries.push({ section, text: line });
+    const entry = deadlineEntry(section, line);
+    if (entry) {
+      const year = +day.slice(0, 4) + Number(entry.md < day.slice(5));
+      deadlines.push({ date: year + '-' + entry.md, time: entry.time, text: clean(entry.target),
+        numbers: itemNumbers(entry.target), sources: lookup(entry.target).labels });
+    }
+    if (!TODO_SECTIONS.includes(section)) continue;
+    const m = line.match(/^(\d+)\. /);
+    if (m) {
+      current = { no: +m[1], section, line, children: [] };
+      groups.set(current.no, current);
+    } else if (current && /^\s+(?:-|\d+\.) /.test(line)) current.children.push(line.trim());
+  }
+  for (const r of overdueReview(input, entries)) {
+    deadlines.push({ date: r.deadline.ymd, text: clean(r.text), numbers: [], overdue: true,
+      missing: r.missing, sources: [r.path + ' ' + r.line + '行'] });
+  }
+  const items = [];
+  for (const { no, section, line, children } of groups.values()) {
+    const src = lookup(line);
+    const dates = unique([...src.dates, ...deadlines.filter(d => d.numbers.includes(no)).map(d => d.date)]);
+    const title = clean(line.replace(/<!-- .*? -->/g, ''));
+    const urgent = /【(?:本日必須|期限超過)】/.test(line);
+    const priority = line.includes('【最優先】');
+    const steps = children.length ? children : [line];
+    for (const step of steps) {
+      const action = children.length ? clean(step) : title;
+      const id = hash([src.keys, children.length ? action : '']);
+      const who = (action + ' ' + title).match(/([^\s、。（）]{1,12}(?:さん|先生|御中))(?:に|へ|と|から)/)?.[1];
+      items.push({ no, id, title, action, section, dates, urgent, priority, who,
+        initial: initial.has(no), minutes: minutesOf(step), reason: reasons.get(no),
+        label: labels.get(no), sources: src.labels, keys: src.keys, news: src.news, start: src.start });
+    }
+  }
+  const ids = new Set();
+  for (const item of items) {
+    if (ids.has(item.id)) throw Error('行動の識別子が重複 ' + item.no);
+    ids.add(item.id);
+  }
+  return { day, items, deadlines, summary: visible.match(/^持ち時間 .+$/m)?.[0], edition: hash([source, items, deadlines]) };
+}
+
+export function project(data, records, day) {
+  const undone = new Set(records.filter(r => r.op === 'undo').map(r => r.target));
+  const active = records.filter(r => ['hide','later'].includes(r.op) && !undone.has(r.key));
+  const items = [], warnings = [];
+  for (const item of data.items) {
+    const history = active.filter(r => r.id === item.id);
+    const last = history.at(-1);
+    const due = item.dates[0];
+    const near = due && due <= dayAfter(day, 3);
+    const returned = last && (item.news.some(id => !last.news.includes(id)) ||
+      [item.start, due].some(d => d && last.day < d && d <= day) ||
+      item.urgent && !last.urgent && day > last.day);
+    const hidden = last && !returned && (last.op === 'hide' || day < last.until);
+    if (hidden) {
+      if (near || item.urgent) warnings.push(item);
+      continue;
+    }
+    const ask = history.length >= 3 && history.slice(-3).every(r => r.op === 'later');
+    items.push({ ...item, ask, now: !!(ask || item.urgent || item.priority || (due && due <= day) ||
+      (item.minutes && item.minutes <= 5 && (item.who || item.label === '判断' || item.section !== 'やること'))) });
+  }
+  const last = active.at(-1);
+  return { ...data, items, warnings, undo: last?.key, version: hash([data.edition, records.length, records.at(-1)?.key, day]) };
+}

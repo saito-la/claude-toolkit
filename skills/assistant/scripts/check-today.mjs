@@ -29,7 +29,7 @@
  * 問題があれば終了コード1を返す。
  */
 import { readFileSync, writeFileSync, existsSync } from 'fs';
-import { refsOf, deadlineEntry, TODO_SECTIONS, QUICK, INBOX, DRAFTS, FORECAST, canonSection } from './today-refs.mjs';
+import { refsOf, deadlineEntry, overdueReview, TODO_SECTIONS, QUICK, INBOX, DRAFTS, FORECAST, canonSection } from './today-refs.mjs';
 import { itemNumbers, parseForecast, REASON_KINDS } from './lib/forecast.mjs';
 import { instance, PROJECTS } from './lib/instance.mjs';
 import { accessToken as tokenOf } from './lib/google.mjs';
@@ -60,6 +60,7 @@ lines.forEach((text, i) => {
 });
 
 const problems = [];
+const alerts = [];
 const notes = [];
 const flag = (it, msg) => problems.push(`  ${it.line}行（${it.section}）: ${msg}`);
 
@@ -221,6 +222,10 @@ try {
     for (const r of refs) listed.add(`${r.path}:${r.n}@${entry.md}`);
   }
   const upcoming = (cand.ledgers?.upcoming ?? []).filter((u) => u.deadline?.kind === 'external');
+  if (INST.cfg.features.actionsOnly) {
+    for (const r of overdueReview(cand, items)) if (r.missing)
+      alerts.push('期限超過の参照なし ' + r.deadline.ymd + ' ' + r.path + ':' + r.line + ' 本人の行動または掲載対象外の理由を確認');
+  }
   const counts = new Map();
   for (const u of [...upcoming, ...(cand.ledgers?.overdue ?? [])]) {
     const key = `${u.path}:${u.line}`;
@@ -249,7 +254,7 @@ try {
       if (!mentions(whole, m)) problems.push(`  ${cfg.label} 宛でまだ誰も返していない通が today.md に無い: ${m.date} ${(m.from || '').slice(0, 16)}「${(m.subject || '').slice(0, 30)}」 ${m.link}`);
     }
   }
-} catch (e) { notes.push(`candidates.json を読めず、期限の漏れを点検していない: ${e.message}`); }
+} catch (e) { alerts.push('期限の漏れを点検できない ' + e.message); }
 
 // 6. 業務量（docs/design.md「業務量」）。「やること」の各項目の見積（項目名の行の「約30分」「約1時間30分」）の合計が、
 //    載せる量の上限（candidates.json の capacity。2日分）に収まっているか。【期限超過】【最優先】は外せないので、
@@ -475,6 +480,10 @@ if (!problems.length && render) {
   if (displayOf(INST, source) !== visible) throw new Error('点検中に持ち時間が変わった。再点検する');
   writeFileSync(INST.file('today.md'), visible);
 }
-if (!problems.length) { console.log(`✅ ${items.length} 行を点検した。台帳の参照・メールのスレッド・出所に問題なし`); process.exit(0); }
+for (const a of alerts) console.warn('⚠ ' + a);
+if (!problems.length) {
+  console.log(items.length + ' 行を点検した。' + (alerts.length ? '要確認 ' + alerts.length + ' 件' : '台帳の参照・メールのスレッド・出所に問題なし'));
+  process.exit(0);
+}
 console.log(`⚠ 済んでいないかを確かめる必要がある項目:\n${problems.join('\n')}`);
 process.exit(1);

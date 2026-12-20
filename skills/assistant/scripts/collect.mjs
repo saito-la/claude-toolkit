@@ -905,10 +905,11 @@ async function fetchDayEvents(cal, ymd, days = 1) {
     const others = (ev.attendees || []).filter((a) => !a.self).map((a) => a.displayName || a.email);
     const date = days > 1 ? { date: ev.start.date || ev.start.dateTime.slice(0, 10) } : {};
     if (ev.start.date) {
-      out.push({ account: label, ...date, kind, allDay: true, title, location: ev.location || null, attendees: others });
+      out.push({ account: label, eventId: ev.id, ...date, kind, allDay: true, title, location: ev.location || null, attendees: others });
     } else {
       out.push({
         account: label,
+        eventId: ev.id,
         ...date,
         kind,
         allDay: false,
