@@ -36,8 +36,9 @@ function sources(input, rows) {
       }
     }
     for (const id of mail) {
-      const thread = messages.get(id);
-      keys.push(thread ? 'thread:' + thread : 'message:' + id);
+      const thread = messages.get(id) || (Object.hasOwn(state.threads || {}, id) ? id : null);
+      if (thread) keys.push('thread:' + thread);
+      else if (!refs.length) keys.push('message:' + id);
       news.push(...(state.threads?.[thread]?.inbox || []));
       if (line.includes('#all/' + id)) news.push(id);
     }
@@ -126,14 +127,14 @@ export function board(source, visible, input = {}, rows = {}) {
 export function project(data, records, day) {
   const undone = new Set(records.filter(r => r.op === 'undo').map(r => r.target));
   const active = records.filter(r => ['hide','later'].includes(r.op) && !undone.has(r.key));
-  const items = [], warnings = [];
+  const items = [], warnings = [], shown = new Set();
   for (const item of data.items) {
     const history = active.filter(r => r.id === item.id);
     const last = history.at(-1);
     const due = item.dates[0];
     const near = due && due <= dayAfter(day, 3);
     const returned = last && (item.news.some(id => !last.news.includes(id)) ||
-      [item.start, due].some(d => d && last.day < d && d <= day) ||
+      [item.start, ...item.dates].some(d => d && last.day < d && d <= day) ||
       item.urgent && !last.urgent && day > last.day);
     const hidden = last && !returned && (last.op === 'hide' || day < last.until);
     if (hidden) {
@@ -141,8 +142,12 @@ export function project(data, records, day) {
       continue;
     }
     const ask = history.length >= 3 && history.slice(-3).every(r => r.op === 'later');
-    items.push({ ...item, ask, now: !!(ask || item.urgent || item.priority || (due && due <= day) ||
-      (item.minutes && item.minutes <= 5 && (item.who || item.label === '判断' || item.section !== 'やること'))) });
+    // 時間が短いだけの作業は入れない。複数の手順がある場合は最初の一手を示す。
+    const unblocks = item.minutes > 0 && item.minutes <= 2 &&
+      ['判断','督促','依頼'].includes(item.label) && /返す|回答|伝える|送る|依頼|頼む|承認/.test(item.action);
+    const now = ask || !shown.has(item.no) && !!(item.urgent || item.priority || due && due <= day || unblocks);
+    shown.add(item.no);
+    items.push({ ...item, ask, now });
   }
   const last = active.at(-1);
   return { ...data, items, warnings, undo: last?.key, version: hash([data.edition, records.length, records.at(-1)?.key, day]) };

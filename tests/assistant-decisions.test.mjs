@@ -46,6 +46,8 @@ test('指定日の朝、連続延期と取り消し', () => {
 });
 test('1つの出所の別行動を巻き込まない', () => {
   const data = sample({ child:'  - 決める（1分）\n  - 直す（1分）' });
+  assert.equal(project(data,[],day).items.filter(i=>i.now).length,0);
+  assert.deepEqual(project(data,[],later).items.filter(i=>i.now).map(i=>i.action),['決める']);
   const view = project(data,[{ ...hide, id:data.items[0].id }],next);
   assert.deepEqual(view.items.map(x=>x.action),['直す']);
 });
