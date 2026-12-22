@@ -50,8 +50,11 @@ sleep 3   # 終わった claude の後始末（記録の書き出し）を待つ
 if [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then
   note "未コミットの変更があるので片付けない"; exit 0
 fi
-if [[ -n "$(pj_ignored_originals "$wt")" ]]; then
-  note "git 管理外の原本があるので片付けない（$(pj_ignored_originals "$wt" | head -3 | tr '\n' ' ')）"; exit 0
+if ! ignored="$(pj_ignored_originals "$wt")"; then
+  note "git管理外の原本を確認できないので片付けない"; exit 0
+fi
+if [[ -n "$ignored" ]]; then
+  note "git管理外の原本があるので片付けない（$(head -3 <<< "$ignored")）"; exit 0
 fi
 git -C "$main" fetch --quiet origin "$default_branch" 2>/dev/null || true
 if [[ -n "$(git -C "$wt" log --oneline "origin/$default_branch..HEAD" 2>/dev/null)" ]]; then

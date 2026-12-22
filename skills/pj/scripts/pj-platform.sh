@@ -187,6 +187,5 @@ pj_claude_launch() {
 # git worktree remove は ignored のファイルを確かめずに消すので、統合や片付けの前にこれで洗う
 # （2026-12-08、Orca の作業場に attachments/ が残っていた）。キャッシュ・依存・ビルドの出力・.DS_Store は数えない
 pj_ignored_originals() {
-  git -C "$1" status --porcelain --ignored 2>/dev/null | sed -n 's/^!! //p' \
-    | grep -Ev '(^|/)(__pycache__|node_modules|\.venv|venv|dist|build|out|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.next|\.cache)/?$|\.pyc$|(^|/)\.DS_Store$|\.log$' || true
+  python3 -I -X utf8 "$(dirname "${BASH_SOURCE[0]}")/pj_ignored.py" "$(pj_win "$1")"
 }

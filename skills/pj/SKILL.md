@@ -117,4 +117,4 @@ action-items.md の最優先事項を実施して
 
 worktree で始めたセッションは、終えるときに `bash "$SKILL/scripts/wt-finish.sh"` で既定ブランチへ統合し、pj の worktree はブランチと一緒に片付ける。Orca の作業場には終了の印を置き、その応答を終えた直後に閉じて消す（未コミットがあれば止まる。`--dry-run` で先に見られる。仕組みは README「4. Orca で開く」）。セッション終了の手順（`guides/SESSION-END.md`「worktree セッション」）がこれを呼ぶ。中身の無いまま残った `.claude/worktrees/` の worktree は、次に pj で開くときに回収される。
 
-worktree の git 管理外のファイルは統合されず、worktree を消すと一緒に消える。`wt-finish.sh` は、キャッシュやビルドの出力を除いた git 管理外のファイルがあれば名前を出し（止めはしない）、`wt-cleanup-later.sh` はそれがあれば消さない。原本は最初から本体側の同じパスに置き、作業場には置かない。
+worktree の git 管理外のファイルは統合されず、worktree を消すと一緒に消える。`wt-finish.sh` は、キャッシュやビルドの出力を除いた git 管理外のファイルがあれば名前を出す。統合後も原本があれば片付けを保留する。原本は最初から本体側の同じパスに置き、作業場には置かない。

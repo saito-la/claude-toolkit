@@ -109,4 +109,4 @@ cwd が `.claude/worktrees/<名前>/` 配下（pj が本体の埋まっている
 
 - 他の Step は通常どおり
 
-Orca の作業場は、`wt-finish.sh` が終了の印を置き、その応答を終えた直後に Stop のフックが閉じて消す（設計は `~/.claude/skills/pj/README.md`「4. Orca で開く」）。Step 6 まで済ませたら、何もしなくてよいことと、続けるならすぐに何か打てば閉じないことを伝える。Mac の pj の worktree はその場で消えるので、そのウィンドウは閉じてよい。Windows の pj の worktree は、その claude が終わった後に裏で消える（同 README「9. Windows」）。それ以外では claude を終えてよいことを伝える
+Orca の作業場は、`wt-finish.sh` が終了の印を置き、その応答を終えた直後に Stop のフックが閉じて消す（設計は `~/.claude/skills/pj/README.md`「4. Orca で開く」）。片付けが保留なら、残した理由と該当ファイルを伝える。保留がなければ、Step 6の後に、操作は不要で、続けるならすぐに何か打てば閉じないことを伝える。Mac の pj の worktree はその場で消えるので、そのウィンドウは閉じてよい。Windows の pj の worktree は、その claude が終わった後に裏で消える（同 README「9. Windows」）。それ以外では claude を終えてよいことを伝える

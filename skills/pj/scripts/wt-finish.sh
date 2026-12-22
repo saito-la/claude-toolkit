@@ -180,7 +180,11 @@ elif (( orca_ws )); then
     printf '  [dry-run] 終了の印（%s/pj-ended）を置く\n' "$(git rev-parse --absolute-git-dir)"
   else
     : > "$(git rev-parse --absolute-git-dir)/pj-ended"
-    say "この作業場は、この応答を終えた直後に閉じて消す（Claude Code の Stop フック。無ければ、次に誰かが統合するか pj で開くとき）"
+    if [[ -n "$ignored" ]]; then
+      say "片付けは保留。上記の原本を本体に保管し、再確認するまで作業場は残る"
+    else
+      say "応答終了後のStopフックで安全を再確認して閉じる。閉じ損ねた場合は次の統合かpj起動時に再確認する"
+    fi
     say "（続けるなら、閉じる前に何か打てば終了の印が外れる）"
   fi
 elif (( PJ_WIN )); then
@@ -213,6 +217,7 @@ PY
   fi
 else
   say ""
+  [[ -z "$ignored" ]] || die "統合済み。git管理外の原本があるのでworktreeを残した"
   say "worktree とブランチを片付ける"
   # 自分がいるディレクトリを消すことになるので、本体側から実行する
   run git -C "$MAIN_REPO" worktree remove "$WT_DIR"

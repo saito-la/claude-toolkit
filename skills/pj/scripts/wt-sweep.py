@@ -105,7 +105,9 @@ def blocker(path, fetched):
     default = (ref.strip() or "origin/main").removeprefix("origin/")
     key = (cd.strip(), default)
     if key not in fetched:
-        git(path, "fetch", "--quiet", "origin", default, timeout=60)
+        rc, _ = git(path, "fetch", "--quiet", "origin", default, timeout=60)
+        if rc:
+            return "origin の最新状態を確認できない"
         fetched.add(key)
     rc, ahead = git(path, "log", "--oneline", f"origin/{default}..HEAD")
     if rc != 0:
@@ -175,12 +177,19 @@ def main():
                 note(path, f"終了済みの作業場を残す（{why}）")
             print(f"残す\t{path}\t{why}")
             continue
+        # fetchや原本の検査中に会話が再開された場合も閉じない。
+        if not marked(path):
+            note(path, "検査中に終了の印が外れたので残す")
+            continue
         if a.dry_run:
             print(f"閉じる（dry-run）\t{path}")
             continue
         sel = f"path:{path}"
         run([orca, "terminal", "close", "--worktree", sel, "--all", "--json"], timeout=60)
         time.sleep(3)
+        if not marked(path):
+            note(path, "端末を閉じた後に終了の印が無いので残す")
+            continue
         rc, out = run([orca, "worktree", "rm", "--worktree", sel, "--delete-branch", "--json"], timeout=120)
         if '"removed": true' in out.replace('":true', '": true'):
             note(path, "終了済みの作業場を閉じて消した")
