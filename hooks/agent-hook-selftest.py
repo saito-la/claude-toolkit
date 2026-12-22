@@ -55,7 +55,14 @@ def main():
     bash = lambda c: {"tool_name": "Bash", "tool_input": {"command": c}}
     run = lambda c: {"toolCall": {"name": "run_command", "args": {"CommandLine": c}, "id": "t1"}}
     deny_codex = lambda o: bool(o) and (o.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
+    probe = "ssh example 'launchctl print gui/501/dummy_canary | head -72'"
     cases = [
+        ("codex 環境の表示を拒否し入力を返さない",
+         lambda: call("codex", "PreToolUse", cx("PreToolUse", **bash(probe)), env),
+         lambda o: deny_codex(o) and "dummy_canary" not in str(o)),
+        ("agy 環境の表示を拒否し入力を返さない",
+         lambda: call("agy", "PreToolUse", ag("PreToolUse", **run(probe)), env),
+         lambda o: bool(o) and o.get("decision") == "deny" and "dummy_canary" not in str(o)),
         ("codex 削除の検査が止める", lambda: call("codex", "PreToolUse", cx("PreToolUse", **bash("rm " + protected)), env), deny_codex),
         ("codex 普通のコマンドは黙って通す", lambda: call("codex", "PreToolUse", cx("PreToolUse", **bash("echo ok")), env), lambda o: o is None),
         ("codex 見出しの検査が apply_patch の後に指摘する", lambda: call("codex", "PostToolUse", cx(

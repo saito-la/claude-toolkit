@@ -1,7 +1,7 @@
 # hooks
 
 作成日：2026-09-28
-改訂日：2026-12-15
+改訂日：2026-12-22
 
 Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。Google Chat への完了通知、Markdown 見出しの規約検査、相手に届く送信の検査、削除の検査、応答の言語の検査、AI 用 Chrome の残りタブの検査、pj の終了の印と、同じスクリプトを Codex CLI と Antigravity CLI（`agy`）でも動かす入口（`agent-hook.py`）を収める。
 
@@ -27,6 +27,10 @@ Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。
 - Codex CLI と `agy`：3行目の `# hook-agents:` に `codex`・`agy` を書いたスクリプトを、`agent-hook.py` が同じイベントで呼ぶ。Codex の入口は `/etc/codex/hooks.json` に管理者権限で置き、`agy` の入口は `install.py` が `~/.gemini/config/hooks.json` に登録する（下の「複数のエージェントでのフック」）
 
 3行目の `# hook-agents:` は、そのスクリプトを動かすエージェントを `claude codex agy` のように空白区切りで宣言する。行が無いスクリプトは Claude Code だけで動く。ほかのエージェントで実際に動くことを確かめてから、そのエージェントの名前を足す。
+
+## 認証情報の出力検査
+
+[`secret-output-guard.py`](secret-output-guard.py)をClaude Codeの`PreToolUse`で`Bash`に登録する。Codex・agyは共通の入口が宣言を読む。環境や鍵を表示する代表的なコマンドを実行前に拒否する。入力を通知に転記しない。既存スクリプトの内部やフックを通らない操作は検査できないため、[診断の手順](../conventions/secret-handling.md#稼働確認と診断)を使う。
 
 ## Google Chat への完了通知
 

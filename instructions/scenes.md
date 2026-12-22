@@ -9,7 +9,7 @@
 - 命名・整理 → `conventions/file-naming-and-folder-hygiene.md`／案件の置き場 → `conventions/case-record-single-location.md`
 - 積み残し（next action）→ `conventions/action-items-convention.md`
 - 予定を作る・直す → `conventions/calendar-events.md`
-- APIキー・トークン・パスワード（画面に出さない・追跡ファイルに置かない）→ `conventions/secret-handling.md`
+- 鍵・パスワードと環境を含む診断（SSH先も`launchctl print`・環境の一括表示は禁止、値をログ・追跡ファイルに残さない）→ `conventions/secret-handling.md`
 - セッション終了時の一時ファイルの整理 → `conventions/session-end-auto-file-move.md`
 - 方法・モデル・設定を比べる調査 → `conventions/comparison-study.md`
 - 人に渡すファイル（印刷・添付・docx・PDF・HTML・CSV）→ `~/.claude/DOCUMENTS.md`
