@@ -237,5 +237,10 @@ fi
 if ! (( dry_run )); then
   # Windows の python には /c/... の形を渡せないので、ドライブ文字の形に直して渡す
   python3 "$(dirname "${BASH_SOURCE[0]}")/wt-sweep.py" --exclude "$(pj_win "$WT_DIR")" 2>/dev/null \
-    | while IFS=$'\t' read -r k p _; do [[ "$k" == 閉じた ]] && say "  終了済みの作業場を閉じた: ${p/#$HOME/~}"; done || true
+    | while IFS=$'\t' read -r k p reason; do
+        case "$k" in
+          閉じた) say "  終了済みの作業場を閉じた: ${p/#$HOME/~}" ;;
+          未完了) say "  ほかの作業場の終了未完了: ${p/#$HOME/~}（$reason）" ;;
+        esac
+      done || true
 fi

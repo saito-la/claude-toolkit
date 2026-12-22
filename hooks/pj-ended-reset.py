@@ -5,10 +5,9 @@
 
 wt-finish.sh は、終了の手順で統合した worktree の git-dir に印 `pj-ended` を置き、wt-sweep.py は印のある
 作業場だけを閉じて消す（skills/pj/README.md「4. Orca で開く」）。終了の後に会話が続いたら、その作業場は
-もう終わっていないので、ここで印を消し、Orca のボードの状態も「進行中」に戻す。人の発言という明示の
-事実だけを見て、発言の中身からは何も推測しない。
+もう終わっていないので、ここで印を消し、Orca のボードの状態も「進行中」に戻す。
 
-速さのため、git の1回の呼び出しで印の有無だけを見る。印が無ければ何もしない。Orca への書き込みは
+Codexの単独の終了指示は通信切断に備えて別に記録する。依頼だけでは決して閉じない。Orca への書き込みは
 待たずに切り離す。どこで失敗しても発言は止めない（常に終了コード 0）。印を消せなかったときは
 wt-cleanup.log に1行残す（残った印で、続いている作業場が閉じられうるため）。git の出力は UTF-8 として読む。
 
@@ -20,6 +19,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -52,12 +52,11 @@ def note(path, msg):
 def main():
     _monthly_report_selfheal()
     # セッションを始めたフォルダ。stdin の cwd は、Bash で別の作業フォルダへ移った後はそちらを指す
-    cwd = os.environ.get("CLAUDE_PROJECT_DIR")
-    if not cwd:
-        try:
-            cwd = json.load(sys.stdin).get("cwd") or os.getcwd()
-        except Exception:
-            cwd = os.getcwd()
+    try:
+        data = json.load(sys.stdin)
+    except (ValueError, OSError):
+        data = {}
+    cwd = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
     try:
         gd = subprocess.run(["git", "-C", cwd, "rev-parse", "--absolute-git-dir", "--show-toplevel"],
                             capture_output=True, encoding="utf-8", errors="replace", timeout=5).stdout.split("\n")
@@ -67,12 +66,28 @@ def main():
     if len(gd) < 2 or not gd[0]:
         return
     mark = Path(gd[0]) / "pj-ended"
-    if not mark.exists():
-        return
+    pending = mark.with_name("pj-end-requested")
+    resume = mark.exists() or pending.exists()
     try:
-        mark.unlink()
+        if resume:
+            mark.unlink(missing_ok=True)
+            pending.unlink(missing_ok=True)
+        root = Path.home() / "orca" / "workspaces"
+        if (data.get("agent") == "codex" and root in Path(gd[1]).parents
+                and (data.get("prompt") or "").strip().rstrip("。") in {
+                    "セッション終了", "セッションを終了", "セッション終了します",
+                    "セッションを終了します", "セッションを終わります", "セッションを終えます",
+                    "終了します", "終えます"}):
+            stamp = str(time.time_ns())
+            pending.write_text(stamp, encoding="ascii")
+            script = Path(__file__).resolve().parents[1] / "skills/pj/scripts/wt-sweep.py"
+            subprocess.Popen([sys.executable, str(script), "--watch-request", gd[1], stamp],
+                             cwd=str(Path.home()), start_new_session=True, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as e:
-        note(gd[1], f"発言のフック：終了の印を消せなかった（{e}）")
+        note(gd[1], f"発言のフック：終了の印の更新か監視の起動に失敗（{e}）")
+        return
+    if not resume:
         return
     orca = shutil.which("orca") or "/Applications/Orca.app/Contents/Resources/bin/orca"
     if os.access(orca, os.X_OK):

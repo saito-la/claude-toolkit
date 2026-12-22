@@ -88,9 +88,61 @@ def find_orca():
     return None
 
 
-def marked(path):
+def git_dir(path):
     rc, gd = git(path, "rev-parse", "--absolute-git-dir")
-    return rc == 0 and (Path(gd.strip()) / MARK).exists()
+    return Path(gd.strip()) if rc == 0 and gd.strip() else None
+
+
+def marked(path):
+    gd = git_dir(path)
+    return gd is not None and (gd / MARK).exists()
+
+
+def request(gd):
+    try:
+        if gd and not (gd / MARK).exists():
+            value = (gd / "pj-end-requested").read_text(encoding="ascii")
+            if value.isdecimal() and len(value) <= 20:
+                return value
+    except (OSError, UnicodeError):
+        pass
+    return None
+
+
+def report_request(orca, w, gd, stamp, dry_run):
+    """応答前の通信切断を検知して確認待ちにする。統合も削除もしない。"""
+    path = w["path"]
+    agents = w.get("agents") or []
+    status = (agents[0].get("programStatus") or {}) if len(agents) == 1 else {}
+    failed = (status.get("state") == "error" and agents[0].get("state") == "done"
+              and (status.get("observedAt") or 0) >= int(stamp) // 1_000_000)
+    reason = "終了処理がエラーで中断" if failed else "終了依頼あり・統合未確認"
+    print("未完了", path, reason, sep=chr(9))
+    if not failed or request(gd) != stamp:
+        return False
+    if dry_run or w.get("workspaceStatus") != "in-progress":
+        return True
+    rc, _ = run([orca, "worktree", "set", "--worktree", f"path:{path}",
+                 "--workspace-status", "in-review", "--unread", "--json"])
+    note(path, reason + ("。確認待ちに変更" if rc == 0 else "。状態変更に失敗"))
+    return rc == 0
+
+
+def watch_request(orca, path, stamp):
+    """Stopが届かない場合に備える。終了時と次の発言で停止。削除処理から独立。"""
+    key = norm(path)
+    if not key.startswith(norm(WS_ROOT) + os.sep):
+        return
+    gd = git_dir(path)
+    for _ in range(60):
+        time.sleep(60)
+        if request(gd) != stamp:
+            return
+        for w in worktrees(orca, path):
+            if (w.get("hostId") == "local" and w.get("workspaceKind") == "git"
+                    and not w.get("isMainWorktree") and norm(w.get("path") or "") == key
+                    and report_request(orca, w, gd, stamp, False)):
+                return
 
 
 def blocker(path, fetched):
@@ -123,12 +175,22 @@ def blocker(path, fetched):
     return None
 
 
+def worktrees(orca, path):
+    rc, out = run([orca, "worktree", "ps", "--json"], timeout=30)
+    try:
+        return json.loads(out)["result"]["worktrees"]
+    except Exception as e:
+        note(path, f"Orcaの作業場一覧を読めない（終了コード{rc}、{type(e).__name__}）")
+        return []
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exclude", action="append", default=[])
     ap.add_argument("--only", help="この作業場だけを見る。最後の動きからの時間は見ない（Stop フックから）")
     ap.add_argument("--wait", type=float, default=0, help="見る前に待つ秒数")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--watch-request", nargs=2, metavar=("PATH", "STAMP"), help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.wait > 0:
         time.sleep(a.wait)
@@ -137,13 +199,11 @@ def main():
     if not orca:
         note(a.only, "Orca が見つからないので何もしない")
         return
-    rc, out = run([orca, "worktree", "ps", "--json"], timeout=30)
-    try:
-        ws = json.loads(out)["result"]["worktrees"]
-    except Exception as e:
-        head = " ".join((out or "").split())[:120]
-        note(a.only, f"Orca の作業場の一覧が読めないので何もしない（終了コード {rc}、{type(e).__name__}: {head}）")
+    if a.watch_request:
+        if not a.dry_run:
+            watch_request(orca, *a.watch_request)
         return
+    ws = worktrees(orca, a.only)
     excl = {norm(p) for p in a.exclude}
     root = norm(WS_ROOT) + os.sep
     now = time.time() * 1000
@@ -160,8 +220,12 @@ def main():
             if only:
                 note(path, "Orca の作業場として閉じる対象にならないので残す")
             continue
-        if not marked(path):
-            if only:  # 待つ間に人が発言して印が外れた
+        gd = git_dir(path)
+        if not gd or not (gd / MARK).exists():
+            stamp = request(gd)
+            if stamp:
+                report_request(orca, w, gd, stamp, a.dry_run)
+            elif only:  # 待つ間に人が発言して印が外れた
                 note(path, "終了の印が外れたので残す")
             continue
         idle_min = (now - (w.get("lastActivityAt") or now)) / 60000

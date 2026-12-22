@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'skills/pj/**'
+      - 'hooks/pj-ended-*.py'
       - 'tests/test_pj_*.py'
       - '.github/workflows/pj.yml'
   workflow_dispatch:
