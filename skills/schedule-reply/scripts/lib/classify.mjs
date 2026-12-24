@@ -88,8 +88,8 @@ function isConcessiveMention(main, keyword) {
 // is addressed to the user: one of their addresses is in To, or a salutation line names them
 // ("山田先生", "山田様"). Other mails are not answered here, because a poll for other people would
 // otherwise get an uninvited row. Among them, viaList marks the ones that reached the user without any of
-// their addresses in To or Cc, i.e. through a mailing list (or Bcc). Such a poll may well be for the user, but
-// only the content tells: the caller reads the mail, runs --addressed if it is, and asks the user if unclear.
+// their addresses in To or Cc, i.e. through a mailing list (or Bcc). Whether to answer depends on the list, and
+// only the user knows: the caller asks (and may remember the lists the user wants answered), then runs --addressed.
 const addrsIn = (h) => (String(h || '').toLowerCase().match(/[^\s<>",;:]+@[^\s<>",;]+/g) || []);
 
 const toLines = (text) => text
@@ -168,7 +168,7 @@ export function classify(mail, cfg, { self = [], addressed = false } = {}) {
     const viaList = isViaList(mail, ownSet(cfg, self));
     return { matched: false, notAddressed: true, viaList, tool, url, pollId, sender,
       reason: viaList
-        ? 'メーリングリスト宛て（To・Cc に自分のアドレスが無い）。本文を読み、自分も答える調整なら --addressed を付けて答える。分からなければ本人に尋ねる'
+        ? 'メーリングリスト宛て（To・Cc に自分のアドレスが無い）。自動では答えない。本人に尋ね、答えるなら --addressed を付ける'
         : '本人宛でない（To に自分のアドレスが無く、宛名にも名前が無い）ため自動では答えない。答えるなら --addressed を付ける' };
   }
 
