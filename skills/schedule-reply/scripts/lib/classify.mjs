@@ -86,8 +86,10 @@ function isConcessiveMention(main, keyword) {
 // ---- Addressee gate ----
 // Submitting an answer is visible to everyone on the poll, so it is done unattended only when the mail
 // is addressed to the user: one of their addresses is in To, or a salutation line names them
-// ("山田先生", "山田様"). Cc-only and mailing-list mails are left for a human (or run with --addressed),
-// because a poll for other people would otherwise get an uninvited row.
+// ("山田先生", "山田様"). Other mails are not answered here, because a poll for other people would
+// otherwise get an uninvited row. Among them, viaList marks the ones that reached the user without any of
+// their addresses in To or Cc, i.e. through a mailing list (or Bcc). Such a poll may well be for the user, but
+// only the content tells: the caller reads the mail, runs --addressed if it is, and asks the user if unclear.
 const addrsIn = (h) => (String(h || '').toLowerCase().match(/[^\s<>",;:]+@[^\s<>",;]+/g) || []);
 
 const toLines = (text) => text
@@ -108,8 +110,12 @@ export function salutedByName(main, names) {
 
 // self = the user's own addresses (Gmail send-as list). config.addressee adds to it:
 //   addresses: more own addresses / names: regexes of how salutations write the name.
+const ownSet = (cfg, self) => new Set([...self, ...(cfg.addressee?.addresses || [])].map((a) => a.toLowerCase()));
+// Unknown own addresses (self not readable and none configured) prove nothing, so that is not viaList.
+const isViaList = (mail, own) => own.size > 0 && ![...addrsIn(mail.to), ...addrsIn(mail.cc)].some((a) => own.has(a));
+
 export function isAddressed(mail, cfg, self = []) {
-  const own = new Set([...self, ...(cfg.addressee?.addresses || [])].map((a) => a.toLowerCase()));
+  const own = ownSet(cfg, self);
   if (addrsIn(mail.to).some((a) => own.has(a))) return true;
   const names = [cfg.displayName, ...(cfg.addressee?.names || [])].filter(Boolean);
   return salutedByName(mainMessage(mail.body), names);
@@ -159,8 +165,11 @@ export function classify(mail, cfg, { self = [], addressed = false } = {}) {
 
   // 4) addressed to the user (see "Addressee gate" above)
   if (!addressed && !isAddressed(mail, cfg, self)) {
-    return { matched: false, notAddressed: true, tool, url, pollId, sender,
-      reason: '本人宛でない（To に自分のアドレスが無く、宛名にも名前が無い）ため自動では答えない。答えるなら --addressed を付ける' };
+    const viaList = isViaList(mail, ownSet(cfg, self));
+    return { matched: false, notAddressed: true, viaList, tool, url, pollId, sender,
+      reason: viaList
+        ? 'メーリングリスト宛て（To・Cc に自分のアドレスが無い）。本文を読み、自分も答える調整なら --addressed を付けて答える。分からなければ本人に尋ねる'
+        : '本人宛でない（To に自分のアドレスが無く、宛名にも名前が無い）ため自動では答えない。答えるなら --addressed を付ける' };
   }
 
   return { matched: true, tool, url, pollId, sender };

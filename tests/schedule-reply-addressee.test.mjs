@@ -16,8 +16,16 @@ test('Cc だけで宛名が他の人なら答えない（署名に本人の名�
   assert.equal(c.matched, false);
   assert.equal(c.notAddressed, true);
 });
-test('メーリングリスト宛て（自分のアドレスが無い）は答えない', () => {
-  assert.equal(run(mail({ to: 'ml@example.org', cc: '', head: '委員の先生方' })).notAddressed, true);
+test('メーリングリスト宛て（To・Cc に自分のアドレスが無い）は、ここでは答えず viaList で呼び出し側に渡す', () => {
+  const m = mail({ to: 'ml@example.org', cc: 'office@example.org', head: '委員の先生方' });
+  const c = run(m);
+  assert.equal(c.notAddressed, true);
+  assert.equal(c.viaList, true);
+  assert.equal(run(m, { addressed: true }).matched, true);
+});
+test('自分が Cc に名指しされた通と、自分のアドレスが分からないときは viaList にしない', () => {
+  assert.equal(run(mail({ head: '佐藤先生' })).viaList, false);
+  assert.equal(classify(mail({ to: 'ml@example.org', cc: '' }), cfg, {}).viaList, false);
 });
 test('To に自分のアドレスがあれば答える（表記の大文字小文字は問わない）', () => {
   assert.equal(run(mail({ to: 'a@example.org, "山田" <Taro@Example.org>', cc: '' })).matched, true);
