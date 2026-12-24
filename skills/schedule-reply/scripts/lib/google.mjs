@@ -105,7 +105,11 @@ export function makeGmail(client) {
     return created.id;
   };
 
-  return { searchMessages, getMessage, modifyMessage, listLabels, ensureLabel };
+  // The user's own addresses (default address + send-as aliases).
+  const ownAddresses = async () =>
+    ((await client.api(`${GMAIL}/settings/sendAs`)).sendAs || []).map((s) => s.sendAsEmail).filter(Boolean);
+
+  return { searchMessages, getMessage, modifyMessage, listLabels, ensureLabel, ownAddresses };
 }
 
 // Decode a Gmail message: header lookups + concatenated text/html body.
@@ -126,6 +130,8 @@ export function parseMessage(msg) {
     threadId: msg.threadId,
     labelIds: msg.labelIds || [],
     from: headers.from || '',
+    to: headers.to || '',
+    cc: headers.cc || '',
     subject: headers.subject || '',
     snippet: msg.snippet || '',
     body,

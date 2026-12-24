@@ -24,6 +24,11 @@
     "absenceKeywords": ["出張", "休暇", "有給", "不在", "休み", "休業"]
   },
 
+  "addressee": {
+    "addresses": [],
+    "names": ["山田"]
+  },
+
   "exclude": {
     "senders": [],
     "subjectPatterns": []

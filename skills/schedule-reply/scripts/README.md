@@ -77,7 +77,7 @@ cd "$SCRIPTS" && npm install
 mkdir -p ~/.config/schedule-reply
 cp "$SCRIPTS/config.example.json" ~/.config/schedule-reply/config.json
 chmod 700 ~/.config/schedule-reply && chmod 600 ~/.config/schedule-reply/config.json
-#   - displayName / 除外リスト / businessStart-End を自分の値に設定
+#   - displayName / addressee.names（宛名での自分の名前の書かれ方）/ 除外リスト / businessStart-End を自分の値に設定
 #   - gmail/calendar の credentialsPath を自分のGoogle OAuth認証情報のパスに合わせる
 #   - Gmail の検索条件は書かない（対応ツールの一覧 tools.json から組み立てる）。遡る日数だけ gmail.newerThanDays（既定14）で変えられる
 #   - flags.dryRun を false にすると送信あり（既定運用）。true なら判定のみ
@@ -86,6 +86,7 @@ chmod 700 ~/.config/schedule-reply && chmod 600 ~/.config/schedule-reply/config.
 node "$SCRIPTS/poll.mjs"            # 送信あり（config.flags.dryRun=false のとき）＋送信後にブラウザで確認
 node "$SCRIPTS/poll.mjs" --send     # config に関わらず強制的に送信
 node "$SCRIPTS/poll.mjs" --dry-run  # 送信せず判定のみ（安全確認・冪等）
+node "$SCRIPTS/poll.mjs" --send --only <Gmailメッセージid> --addressed  # 本人宛でないメールにも答える（本人が答えると決めたときだけ）
 node "$SCRIPTS/poll.mjs" --send --only <Gmailメッセージid>  # 該当の1通だけを ID で取って処理（検索の条件・受信トレイの有無によらない。他の未処理案件を巻き込まない）
 ```
 
@@ -150,6 +151,10 @@ launchctl unload ~/Library/LaunchAgents/com.schedule-reply.plist
 - 空き判定は `config.availability` で設定した営業日・時間帯（既定：平日8:00–17:00）。範囲外は候補にしない。
 - 参照カレンダーは `config.calendar.calendarIds` で指定したもののみ。
 - **除外**：`config.exclude.senders`（送信者）・`config.exclude.subjectPatterns`（件名パターン）に一致するメール。ログにスキップ理由を残す。
+- **本人宛のメールにだけ自動で答える**（`lib/classify.mjs` の「Addressee gate」）。回答は調整の参加者全員に見えるので、他の人に都合を尋ねるメールの Cc に入っているだけで自分の行を入れないため。次のどちらかなら本人宛とみなす。
+  - To に自分のアドレスがある。自分のアドレスは Gmail の送信元アドレスの一覧（send-as）から読み、一覧に無い転送元などは `config.addressee.addresses` に足す
+  - 宛名の行（「山田先生」「佐藤様、山田太郎様」のように名前と敬称だけの行）に自分の名前がある。`displayName` のほか、宛名での書かれ方を `config.addressee.names`（正規表現）に足す。名前の直後に敬称が要るので、同姓の別人（「山田花子先生」）・署名・cc の行には当たらない
+  - どちらでもない通（Cc だけ、メーリングリスト）は答えず、受信トレイに残して理由を出す。処理済みにもしない。本人が答えると決めたら `--only <Gmailメッセージid> --addressed` で答える
 - 検知は**メインメッセージ（引用・過去スレッドを除いた本文冒頭）**で判定。対象URLと入力依頼の両方がメイン部にある場合のみ動作。議事録・通知・返信引用にだけ URL があるメールは自動スキップ（メインが日程調整依頼でないため）。
 - tonton・Nextonton・よていくんは**ログインしない**（公開ページ扱い）。
 - 個人データ（`config.json`・`state.jsonl`・`logs/`）は `~/.config/schedule-reply/` に置きリポジトリに入れない（上記「コードと個人データの分離」）。同名ファイルをこのディレクトリに置いた場合に備えて `.gitignore` にも入れてある。
@@ -179,7 +184,7 @@ schedule-reply/
     ├── tools.json                  # 対応ツールの唯一の一覧（名前・ドメイン・回答URLの正規表現）
     └── lib/
         ├── google.mjs              # OAuth更新＋Gmail/Calendar REST（fetchのみ・依存ゼロ）
-        ├── classify.mjs            # tools.json の読み込み・検索条件の組み立て・ツール判別・入力依頼判定・除外
+        ├── classify.mjs            # tools.json の読み込み・検索条件の組み立て・ツール判別・入力依頼判定・本人宛の判定・除外
         ├── availability.mjs        # 平日8-17＋freeBusy＋祝日 → ◯/△/✕
         ├── browser.mjs             # Playwright起動＋アダプタ振り分け＋確認用オープン（needsBrowser=false のアダプタはブラウザを起動しない）
         ├── adapters/tonton.mjs     # tonton（/add.php 直接POST・mtgtime_flg・重複時は削除して上書き）

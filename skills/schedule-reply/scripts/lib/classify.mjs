@@ -33,9 +33,20 @@ const NOTIFICATION_ONLY = [
   '議事録', '議事次第', '議題登録', '報告いたします', '作成いたしました',
 ];
 
+// HTML-only mails (e.g. replies from iPhone Mail) arrive as one long line of markup, where no line-based
+// quote boundary can match. Turn markup into lines: a quote becomes a ">" line, a link keeps its URL.
+// Only real tags are removed; "<https://…>" and "<a@b>" in plain text stay.
+const htmlToLines = (body) => body
+  .replace(/<(style|script|head)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+  .replace(/<blockquote\b[^>]*>/gi, '\n>\n')
+  .replace(/<a\s[^>]*?href=["']([^"']+)["'][^>]*>/gi, ' $1 ')
+  .replace(/<br\b[^>]*>|<\/(div|p|li|tr|h\d)\s*>|<(div|p|li|tr|h\d)\b[^>]*>/gi, '\n')
+  .replace(/<\/?[a-z][a-z0-9]*(\s[^>]*)?\/?>/gi, '')
+  .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
 // Cut the body at the first quote/forward boundary and return the main (top) message.
 function mainMessage(body) {
-  const lines = (body || '').split(/\r?\n/);
+  const lines = htmlToLines(body || '').split(/\r?\n/);
   // A line that starts quoted history / a forwarded-or-reply header block.
   const boundary = new RegExp(
     '^\\s*(' +
@@ -45,6 +56,7 @@ function mainMessage(body) {
       '|_{5,}$' +                                             // underscore separator
       '|On\\s.+\\swrote:\\s*$' +                              // Gmail English quote header
       '|\\d{4}年\\d{1,2}月\\d{1,2}日.*[:：]\\s*$' +             // Gmail JP quote header "2026年…: "
+      '|\\d{4}/\\d{1,2}/\\d{1,2}.*のメール\\s*[:：]\\s*$' +         // Apple Mail JP "2026/12/09 9:19、…のメール:"
     ')', 'i');
   let cut = lines.length;
   for (let i = 0; i < lines.length; i++) {
@@ -71,7 +83,40 @@ function isConcessiveMention(main, keyword) {
   return /(ます|でし?)?(が|ものの|けれども)[、,]\s*$/.test(sentence);
 }
 
-export function classify(mail, cfg) {
+// ---- Addressee gate ----
+// Submitting an answer is visible to everyone on the poll, so it is done unattended only when the mail
+// is addressed to the user: one of their addresses is in To, or a salutation line names them
+// ("山田先生", "山田様"). Cc-only and mailing-list mails are left for a human (or run with --addressed),
+// because a poll for other people would otherwise get an uninvited row.
+const addrsIn = (h) => (String(h || '').toLowerCase().match(/[^\s<>",;:]+@[^\s<>",;]+/g) || []);
+
+const toLines = (text) => text
+  .normalize('NFKC').split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+
+// A salutation line consists of names only: short, no sentence, ends with an honorific, not a "cc:" line.
+// The name must be directly followed by the honorific, so "山田" does not match "山田花子先生", and a
+// signature (no honorific) never matches.
+const HONORIFIC = '(?:先生|教授|准教授|部長|センター長|様|さま|さん|殿)';
+export function salutedByName(main, names) {
+  const lines = toLines(main).filter((l) => l.length <= 80 && !/[。]/.test(l) && !/\bcc\b/i.test(l)
+    && new RegExp(`${HONORIFIC}\\s*(?:侍史|御侍史|机下|御机下)?[\\s、,)]*$`).test(l));
+  return names.some((n) => {
+    const re = new RegExp(`(?:^|[\\s、,・])(?:${n})\\s?${HONORIFIC}`);
+    return lines.some((l) => re.test(l));
+  });
+}
+
+// self = the user's own addresses (Gmail send-as list). config.addressee adds to it:
+//   addresses: more own addresses / names: regexes of how salutations write the name.
+export function isAddressed(mail, cfg, self = []) {
+  const own = new Set([...self, ...(cfg.addressee?.addresses || [])].map((a) => a.toLowerCase()));
+  if (addrsIn(mail.to).some((a) => own.has(a))) return true;
+  const names = [cfg.displayName, ...(cfg.addressee?.names || [])].filter(Boolean);
+  return salutedByName(mainMessage(mail.body), names);
+}
+
+// opts.self: own addresses. opts.addressed: the caller has confirmed that the user should answer.
+export function classify(mail, cfg, { self = [], addressed = false } = {}) {
   const main = `${mail.subject}\n${mainMessage(mail.body)}`;
 
   // 1) tool + answer URL — must be in the MAIN message (not quoted history)
@@ -110,6 +155,12 @@ export function classify(mail, cfg) {
   const hasRequest = REQUEST_KEYWORDS.some((k) => main.includes(k));
   if (!hasRequest) {
     return { matched: false, tool, url, pollId, reason: '入力依頼のキーワードなし（共有のみと判断）' };
+  }
+
+  // 4) addressed to the user (see "Addressee gate" above)
+  if (!addressed && !isAddressed(mail, cfg, self)) {
+    return { matched: false, notAddressed: true, tool, url, pollId, sender,
+      reason: '本人宛でない（To に自分のアドレスが無く、宛名にも名前が無い）ため自動では答えない。答えるなら --addressed を付ける' };
   }
 
   return { matched: true, tool, url, pollId, sender };

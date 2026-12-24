@@ -2,16 +2,18 @@
 // AI秘書: 日程調整メール自動回答（tonton / Nextonton / 調整さん / よていくん）— シングルユーザー向け
 //
 // 1) Gmail inbox を検索（in:inbox + tools.json の各ツールのドメイン。--only なら指定の1通だけを取る）
-// 2) 入力依頼か判定・除外（config.exclude で設定した送信者・件名パターン）
+// 2) 入力依頼か、本人宛かを判定・除外（config.exclude で設定した送信者・件名パターン）
 // 3) 回答ページを開き候補日時を取得
 // 4) Googleカレンダーの空きを平日8-17時で判定（◯/△/✕。祝日は✕）
 // 5) config.displayName の名義で入力・送信（いずれも全自動）
 // 6) 変更可能URLをブラウザで開く
 // 7) 処理済みメールを "Scheduling" へ移動・既読化
 //
-// Usage: node poll.mjs [--dry-run] [--verbose] [--config <path>] [--only <GmailメッセージID>] [--no-label]
+// Usage: node poll.mjs [--dry-run] [--verbose] [--config <path>] [--only <GmailメッセージID> [--addressed]] [--no-label]
 // --only は指定した1通だけを ID で取って処理する（検索の条件・受信トレイの有無によらない。会話経由の単発依頼と
 // 受信メールの自動処理から1通ずつ呼ぶ用。省略時は受信トレイを検索して未処理分を全件処理）。
+// --addressed は、本人が答えるべき調整だと呼び出し側が確かめたとき（本人が「これに答えて」と言った等）に --only と
+// 併せて付ける。本人宛でないメール（Cc だけ・メーリングリスト）は、これが無ければ答えずに受信トレイに残す。
 // --no-label は処理済みのメールにラベルを付けず、受信トレイから外す（と既読化）だけにする。処理の記録を
 // 呼び出し側が持つとき（受信メールの自動処理から1通ずつ呼ぶなど）に使う。
 //
@@ -37,7 +39,7 @@ const DEFAULT_CONFIG = existsSync(USER_CONFIG) ? USER_CONFIG : join(HERE, 'confi
 const HOLIDAY_CALENDAR = 'ja.japanese#holiday@group.v.calendar.google.com';
 
 function parseArgs(argv) {
-  const a = { dryRun: false, send: false, verbose: false, config: DEFAULT_CONFIG, only: null, noLabel: false };
+  const a = { dryRun: false, send: false, verbose: false, config: DEFAULT_CONFIG, only: null, noLabel: false, addressed: false };
   for (let i = 2; i < argv.length; i++) {
     if (argv[i] === '--dry-run') a.dryRun = true;
     else if (argv[i] === '--send') a.send = true;
@@ -45,12 +47,17 @@ function parseArgs(argv) {
     else if (argv[i] === '--config') a.config = resolve(argv[++i]);
     else if (argv[i] === '--only') a.only = argv[++i];
     else if (argv[i] === '--no-label') a.noLabel = true;
+    else if (argv[i] === '--addressed') a.addressed = true;
   }
   return a;
 }
 
 async function main() {
   const args = parseArgs(process.argv);
+  if (args.addressed && !args.only) {
+    console.error('--addressed は1通を指定する --only と併せて使う（受信トレイの全件に効かせない）。');
+    process.exit(1);
+  }
   if (!existsSync(args.config)) {
     console.error(`config not found: ${args.config}\n→ mkdir -p ${dirname(USER_CONFIG)} && cp ${join(HERE, 'config.example.json')} ${USER_CONFIG} して自分の値を設定してください。`);
     process.exit(1);
@@ -94,6 +101,13 @@ async function main() {
     if (args.verbose) console.error(`query: ${query}\ninbox hits: ${msgs.length}`);
   }
 
+  // Own addresses for the addressee gate. If they cannot be read, only config.addressee and the
+  // salutation can prove the mail is for the user, i.e. the gate gets stricter, never looser.
+  const self = await gmail.ownAddresses().catch((e) => {
+    console.error(`⚠ 自分の送信アドレスを読めません（config.addressee と宛名だけで本人宛かを判定）: ${e.message}`);
+    return [];
+  });
+
   let handled = 0;
   for (const { id } of msgs) {
     if (processed.has(id)) {
@@ -101,12 +115,18 @@ async function main() {
       continue;
     }
     const mail = parseMessage(await gmail.getMessage(id));
-    const c = classify(mail, cfg);
+    const c = classify(mail, cfg, { self, addressed: args.addressed });
 
     if (c.excluded) {
       skips.push(c.excludeReason);
       flog({ event: 'skip', id, subject: mail.subject, reason: c.excludeReason });
       if (!dryRun) markProcessed(statePath, id, { skipped: c.excludeReason });
+      continue;
+    }
+    if (c.notAddressed) {
+      // Not marked as processed: the user may still decide to answer it (--only <id> --addressed).
+      skips.push(`${mail.subject}：${c.reason}`);
+      flog({ event: 'skip', id, subject: mail.subject, tool: c.tool, reason: c.reason });
       continue;
     }
     if (!c.matched) {
