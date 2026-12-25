@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -161,3 +162,176 @@ class Cleanup(unittest.TestCase):
             w["agents"][0]["programStatus"]["observedAt"] = 1
             self.assertFalse(sweep.report_request("orca", w, gd, stamp, False))
             run.assert_not_called()
+
+
+# 偽の orca。rm のたびに plan の先頭の動きを1つ使う。呼ばれた引数は calls に残す
+FAKE_ORCA = """
+import json, subprocess, sys
+from pathlib import Path
+here, args = Path(__file__).parent, sys.argv[1:]
+with (here / "calls").open("a", encoding="utf-8") as f:
+    f.write(json.dumps(args) + chr(10))
+if args[:2] != ["worktree", "rm"]:
+    sys.exit(0)
+def fail(text):
+    print(json.dumps({"ok": False, "error": {"code": "runtime_error", "message": text}}))
+    sys.exit(1)
+wt = Path(args[args.index("--worktree") + 1].removeprefix("path:"))
+plan = (here / "plan").read_text().split()
+(here / "plan").write_text(" ".join(plan[1:]))
+step = plan[0] if plan else "ok"
+if step == "stderr":
+    sys.exit("not json")
+if step == "unmark":
+    gd = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "--absolute-git-dir"], text=True).strip()
+    (Path(gd) / "pj-ended").unlink()
+if step != "ok":
+    if step != "refuse":
+        for name in ("a.txt", "日本 語.txt"):
+            (wt / name).unlink()
+    if step == "edit":
+        (wt / "keep.txt").write_text("edited")
+    if step == "untracked":
+        (wt / "new.txt").touch()
+    if step == "original":
+        (wt / "data").mkdir()
+        (wt / "data" / "original.pdf").touch()
+    if step == "commit":
+        subprocess.run(["git", "-C", str(wt), "-c", "user.name=T", "-c", "user.email=t@example.org", "-c",
+                        "core.hooksPath=disabled", "commit", "--allow-empty", "-qm", "x"], check=True)
+    fail("Permission denied: folder in use")
+r = subprocess.run(["git", "-C", str(here / "main"), "worktree", "remove", str(wt)], capture_output=True, text=True)
+if r.returncode:
+    fail(r.stderr)
+print(json.dumps({"ok": True, "result": {"removed": True}}))
+"""
+
+
+class Removal(unittest.TestCase):
+    """削除の失敗・やり直し・途中まで消えた作業場の回復。実際の Orca は使わない。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.main = self.root / "main"
+        self.wt = self.root / "orca/workspaces/example/work tree"
+        self.main.mkdir()
+        self.git("init", "-b", "main")
+        (self.main / ".gitignore").write_text("data/")
+        for name in ("a.txt", "日本 語.txt", "keep.txt"):
+            (self.main / name).write_text(name, encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-m", "init")
+        self.git("init", "--bare", str(self.root / "origin.git"))
+        self.git("remote", "add", "origin", str(self.root / "origin.git"))
+        self.git("push", "origin", "main")
+        self.git("worktree", "add", "-b", "session", str(self.wt))
+        (self.root / "fake.py").write_text(FAKE_ORCA, encoding="utf-8")
+        self.sweep = load_script(PJ / "wt-sweep.py")
+        self.sweep.WS_ROOT = self.root / "orca/workspaces"
+        self.sweep.LOG = self.root / "cleanup.log"
+        self.gd = self.sweep.git_dir(self.wt)
+        (self.gd / "pj-ended").touch()
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                        "-c", "core.hooksPath=disabled", *args], cwd=self.main, check=True, capture_output=True)
+
+    def go(self, plan, *argv, only=True):
+        """plan の動きをする偽の orca で片付けを1回走らせ、（記録, rm の回数, 出力）を返す。"""
+        (self.root / "plan").write_text(plan)
+        for name in ("calls", "cleanup.log"):
+            (self.root / name).unlink(missing_ok=True)
+        real, w = self.sweep.run, dict(path=str(self.wt), hostId="local", workspaceKind="git", lastActivityAt=1)
+
+        def run(args, **kw):
+            if args[0] == "orca":
+                args = [sys.executable, "-X", "utf8", str(self.root / "fake.py"), *args[1:]]
+            elif args[0] == "bash":
+                args = [BASH, *args[1:]]
+            return real(args, **kw)
+
+        with (patch.object(self.sweep, "run", run), patch.object(self.sweep, "find_orca", return_value="orca"),
+              patch.object(self.sweep, "worktrees", return_value=[w]), patch.object(self.sweep.time, "sleep"),
+              patch("sys.argv", ["sweep", *(["--only", str(self.wt)] if only else []), *argv]),
+              patch("sys.stdout", new_callable=io.StringIO) as out):
+            self.sweep.main()
+        calls = self.root / "calls"
+        lines = [json.loads(x) for x in calls.read_text(encoding="utf-8").splitlines()] if calls.exists() else []
+        self.assertFalse(any("--force" in x for x in lines))
+        log = self.sweep.LOG.read_text(encoding="utf-8") if self.sweep.LOG.exists() else ""
+        return log, sum(x[:2] == ["worktree", "rm"] for x in lines), out.getvalue()
+
+    def test_retry_after_refusal(self):
+        log, n, _ = self.go("refuse stderr")
+        self.assertEqual(n, 3)
+        self.assertFalse(self.wt.exists())
+        self.assertIn("runtime_error: Permission denied: folder in use", log)
+        self.assertIn("not json", log)
+
+    def test_partial_removal_recovers_in_same_run(self):
+        log, n, _ = self.go("partial")
+        self.assertEqual(n, 2)
+        self.assertIn("ファイル2件を戻した", log)
+        self.assertFalse(self.wt.exists())
+
+    def test_partial_removal_recovers_in_later_sweep(self):
+        _, n, _ = self.go("partial", only=False)
+        self.assertEqual(n, 1)  # 拾い直しは待たせない
+        self.assertFalse((self.wt / "a.txt").exists())
+        _, n, out = self.go("", "--dry-run", only=False)
+        self.assertEqual(n, 0)
+        self.assertIn("2件を戻してから", out)
+        self.assertFalse((self.wt / "a.txt").exists())
+        _, n, _ = self.go("", only=False)
+        self.assertEqual(n, 1)
+        self.assertFalse(self.wt.exists())
+
+    def test_gives_up_after_retries(self):
+        _, n, _ = self.go("refuse " * 9)
+        self.assertEqual(n, 1 + len(self.sweep.RETRY_SEC))
+        self.assertTrue((self.wt / "a.txt").exists())
+
+    def test_other_changes_are_kept(self):
+        for step, why in (("edit", "未コミットの変更"), ("untracked", "未コミットの変更"),
+                          ("commit", "無いコミット"), ("original", "原本がある")):
+            with self.subTest(step):
+                self.setUp()
+                log, n, _ = self.go(step)
+                self.assertEqual(n, 1)
+                self.assertIn(why, log)
+                self.assertFalse((self.wt / "a.txt").exists())  # 戻しもしない
+                self.assertEqual(self.go("")[1], 0)
+                self.assertTrue((self.wt / "keep.txt").exists())
+
+    def test_deleted_by_user_is_kept(self):
+        (self.wt / "a.txt").unlink()
+        log, n, _ = self.go("")
+        self.assertEqual(n, 0)
+        self.assertIn("未コミットの変更がある", log)
+
+    def test_failure_before_new_mark_is_ignored(self):
+        self.go("partial", only=False)
+        os.utime(self.gd / "pj-ended", ns=(1, 1))  # 会話が続き、終了の印が置き直された
+        self.assertEqual(self.go("")[1], 0)
+        self.assertFalse((self.wt / "a.txt").exists())
+
+    def test_unmarked_during_retry_stops(self):
+        log, n, _ = self.go("unmark")
+        self.assertEqual(n, 1)
+        self.assertIn("終了の印が無いので残す", log)
+        self.assertFalse((self.wt / "a.txt").exists())
+
+    def test_deleted_submodule_is_not_restored(self):
+        sub = self.root / "sub"
+        self.git("init", "-b", "main", str(sub))
+        self.git("-C", str(sub), "commit", "--allow-empty", "-m", "init")
+        self.git("-C", str(self.wt), "-c", "protocol.file.allow=always", "submodule", "add", str(sub), "sub")
+        self.git("-C", str(self.wt), "commit", "-m", "sub")
+        self.git("-C", str(self.wt), "push", "origin", "HEAD:main")
+        (self.gd / "pj-remove-failed").write_text(self.sweep.mark_time(self.gd))
+        (self.wt / "sub/.git").unlink()
+        (self.wt / "sub").rmdir()
+        self.assertEqual(self.sweep.deleted_files(self.wt), [])
+        self.assertEqual(self.go("")[1], 0)

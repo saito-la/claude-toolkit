@@ -21,6 +21,12 @@
 端末から切り離されているので、閉じた後も動き続ける。--only の判断は残す理由も含めて記録に残す。
 引数なしの呼び出しは、それが閉じ損ねたものの拾い直しで、wt-finish.sh の最後（自分の作業場は --exclude で外す。
 応答の途中に自分の端末を閉じないため）と pj-orca.sh の起動時に呼ばれる。常駐は置かない。
+
+削除は途中で失敗することがある（Windows では、使用中のフォルダがあると、追跡ファイルの一部だけが消えて
+作業場が残る。2026-12-24）。失敗したら git-dir に `pj-remove-failed` を残す。中身はそのときの終了の印の時刻で、
+印が置き直されたら前の失敗は無効になる。この記録があり、変更が作業ツリーでのファイルの削除だけの作業場は、
+ほかの確かめがすべて通れば、消えたファイルを戻してから消し直す。記録が無ければ、利用者が消したものとみて残す。
+--only は間をおいて RETRY_SEC の回数だけやり直す。引数なしの拾い直しは wt-finish.sh を待たせるので1回だけ試す。
 記録は ~/.cache/pj/wt-cleanup.log。何もせずに終わるときも、その理由（Orca が見つからない・一覧が読めない）を
 1行残す（2026-12-13、Windows で一覧の読み取りが黙って失敗し、印のある作業場が残り続けた）。
 
@@ -40,6 +46,8 @@ from pathlib import Path
 
 GRACE_MIN = float(os.environ.get("PJ_SWEEP_GRACE_MIN", "10"))  # 試すときだけ環境変数で縮める
 MARK = "pj-ended"
+FAILED = "pj-remove-failed"  # 削除に失敗した記録
+RETRY_SEC = (10, 30, 60)  # 削除に失敗した後、やり直すまでの秒数
 BUSY = {"working", "blocked", "waiting"}
 HERE = Path(__file__).resolve().parent
 LOG = Path.home() / ".cache" / "pj" / "wt-cleanup.log"
@@ -66,11 +74,12 @@ def note(path, msg):
         pass
 
 
-def run(args, cwd=None, timeout=60):
+def run(args, cwd=None, timeout=60, err=False):
+    """終了コードと標準出力を返す。err なら、標準出力が空のとき標準エラーを返す。"""
     try:
         r = subprocess.run(args, cwd=cwd, env=ENV, capture_output=True, encoding="utf-8", errors="replace",
                            timeout=timeout)
-        return r.returncode, r.stdout
+        return r.returncode, r.stderr if err and not r.stdout.strip() else r.stdout
     except Exception as e:
         return 1, f"{type(e).__name__}: {e}"
 
@@ -145,12 +154,112 @@ def watch_request(orca, path, stamp):
                 return
 
 
-def blocker(path, fetched):
-    """消してはいけない理由を1つ返す。無ければ None。"""
+def mark_time(gd):
+    try:
+        return str((gd / MARK).stat().st_mtime_ns)
+    except OSError:
+        return None
+
+
+def failed_before(gd):
+    """今の終了の印のもとで、削除に失敗した記録があるか。"""
+    try:
+        return (gd / FAILED).read_text(encoding="ascii") == mark_time(gd)
+    except (OSError, UnicodeError):
+        return False
+
+
+def deleted_files(path):
+    """変更が作業ツリーでのファイルの削除だけなら、そのパス（バイト列）を返す。ほかの変更があれば空。"""
+    try:
+        r = subprocess.run(["git", "-C", str(path), "status", "--porcelain=v2", "--untracked-files=all", "-z"],
+                           env=ENV, capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    records = [x for x in r.stdout.split(bytes(1)) if x]
+    # 「N...」はサブモジュールでない印。サブモジュールは、戻しても中の未統合の作業を確かめられないので扱わない
+    if r.returncode or not all(x.startswith(b"1 .D N... ") for x in records):
+        return []
+    return [x.split(b" ", 8)[8] for x in records]
+
+
+def restore(path, files):
+    """消えたファイルを戻す。checkout-index は -f を付けなければ、今あるファイルを上書きしない。"""
+    try:
+        r = subprocess.run(["git", "-C", str(path), "checkout-index", "-u", "-z", "--stdin"],
+                           input=bytes(1).join(files) + bytes(1), env=ENV, capture_output=True, timeout=120)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def inspect(path, gd, fetched):
+    """（消してはいけない理由か None, 消す前に戻すファイル）を返す。何も変えない。"""
+    files = deleted_files(path) if failed_before(gd) else []
+    return blocker(path, fetched, bool(files)), files
+
+
+def error_text(out):
+    """Orca の失敗の code と本文を、記録用の1行にする。"""
+    try:
+        e = json.loads(out)["error"]
+        text = f"{e.get('code') or ''}: {e.get('message') or ''}".strip(": ")
+    except Exception:
+        text = out
+    text = " ".join(text.split())
+    home = str(Path.home())
+    for h in (home, home.replace(os.sep, "/")):
+        text = text.replace(h, "~")
+    return text[:500] or "理由不明"
+
+
+def remove(orca, path, gd, fetched, delays):
+    """端末を閉じた作業場を消す。失敗したら delays の間をおいてやり直す。毎回、印と原本を確かめ直す。"""
+    for delay in (3, *delays):
+        time.sleep(delay)
+        if not os.path.isdir(path):
+            note(path, "作業場のフォルダは既に無い")
+            return
+        if not (gd / MARK).exists():
+            note(path, "端末を閉じた後に終了の印が無いので残す")
+            return
+        if git_dir(path) != gd:
+            why = "git の状態が読めない"
+        else:
+            why, files = inspect(path, gd, fetched)
+            if not why and files:
+                ok = restore(path, files)
+                note(path, f"前の削除で消えたファイル{len(files)}件を" + ("戻した" if ok else "戻しきれなかった"))
+                why = blocker(path, fetched)
+        if why:
+            note(path, f"終了済みの作業場を残す（{why}）")
+            print(f"残す\t{path}\t{why}")
+            return
+        stamp = mark_time(gd)
+        if not stamp:  # 検査の間に人が発言した
+            note(path, "検査中に終了の印が外れたので残す")
+            return
+        _, out = run([orca, "worktree", "rm", "--worktree", f"path:{path}", "--delete-branch", "--json"],
+                     timeout=120, err=True)
+        if '"removed": true' in out.replace('":true', '": true'):
+            note(path, "終了済みの作業場を閉じて消した")
+            print(f"閉じた\t{path}")
+            return
+        try:
+            (gd / FAILED).write_text(stamp, encoding="ascii")
+        except OSError:  # git-dir ごと消えていれば、次の回の確かめで止まる
+            pass
+        reason = error_text(out)
+        note(path, f"終了済みの作業場を消せなかった（{reason}）")
+        print(f"消せなかった\t{path}\t{reason}")
+
+
+def blocker(path, fetched, allow_deleted=False):
+    """消してはいけない理由を1つ返す。無ければ None。allow_deleted なら、ファイルの削除だけの変更は許す。"""
     rc, st = git(path, "status", "--porcelain")
     if rc != 0:
         return "git の状態が読めない"
-    if st.strip():
+    if any(not (allow_deleted and x.startswith(" D ")) for x in st.splitlines()):
         return "未コミットの変更がある"
     rc, cd = git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
     rc2, ref = git(path, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
@@ -166,8 +275,8 @@ def blocker(path, fetched):
         return "origin との差が読めない"
     if ahead.strip():
         return f"origin/{default} に無いコミットがある"
-    rc, ign = run(["bash", "-c", 'source "$1"; pj_ignored_originals "$2"', "_",
-                   str(HERE / "pj-platform.sh"), str(path)])
+    rc, ign = run(["bash", "-c", 'source "$1"; pj_ignored_originals "${@:2}"', "_",
+                   str(HERE / "pj-platform.sh"), str(path), *(["--allow-deleted"] if allow_deleted else [])])
     if rc != 0:
         return "git 管理外の原本を確かめられない"
     if ign.strip():
@@ -229,13 +338,13 @@ def main():
                 note(path, "終了の印が外れたので残す")
             continue
         idle_min = (now - (w.get("lastActivityAt") or now)) / 60000
-        why = None
+        why, files = None, []
         if not only and idle_min < GRACE_MIN:
             why = f"最後の動きから {idle_min:.0f} 分"
         elif any(x.get("state") in BUSY for x in w.get("agents") or []):
             why = "エージェントが作業中か返事待ち"
         else:
-            why = blocker(path, fetched)
+            why, files = inspect(path, gd, fetched)
         if why:
             if only:
                 note(path, f"終了済みの作業場を残す（{why}）")
@@ -246,26 +355,10 @@ def main():
             note(path, "検査中に終了の印が外れたので残す")
             continue
         if a.dry_run:
-            print(f"閉じる（dry-run）\t{path}")
+            print(f"閉じる（dry-run）\t{path}" + (f"\t消えたファイル{len(files)}件を戻してから" if files else ""))
             continue
-        sel = f"path:{path}"
-        run([orca, "terminal", "close", "--worktree", sel, "--all", "--json"], timeout=60)
-        time.sleep(3)
-        if not marked(path):
-            note(path, "端末を閉じた後に終了の印が無いので残す")
-            continue
-        rc, out = run([orca, "worktree", "rm", "--worktree", sel, "--delete-branch", "--json"], timeout=120)
-        if '"removed": true' in out.replace('":true', '": true'):
-            note(path, "終了済みの作業場を閉じて消した")
-            print(f"閉じた\t{path}")
-        else:
-            code = ""
-            try:
-                code = json.loads(out).get("error", {}).get("code", "")
-            except Exception:
-                pass
-            note(path, f"終了済みの作業場を消せなかった（{code or '理由不明'}）")
-            print(f"消せなかった\t{path}\t{code}")
+        run([orca, "terminal", "close", "--worktree", f"path:{path}", "--all", "--json"], timeout=60)
+        remove(orca, path, gd, fetched, RETRY_SEC if only else ())
     if only and not seen:
         note(a.only, "Orca の作業場の一覧に無いので何もしない")
 

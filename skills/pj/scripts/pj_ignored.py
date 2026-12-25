@@ -37,7 +37,7 @@ def inspect_entry(path, root, main, *, grouped=False):
     yield rel
 
 
-def originals(root):
+def originals(root, allow_deleted=False):
     def git(*args):
         result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True)
         if result.stderr:
@@ -50,6 +50,8 @@ def originals(root):
     for record in git("status", "--porcelain=v1", "--ignored", "-z").split(bytes(1)):
         if not record:
             continue
+        if allow_deleted and record.startswith(b" D "):  # 削除に失敗した作業場の検査（wt-sweep.py）
+            continue
         if not record.startswith(b"!! "):
             raise RuntimeError("未コミットの変更があるため検査を中止")
         yield from inspect_entry(root / os.fsdecode(record[3:]), root, main)
@@ -57,7 +59,7 @@ def originals(root):
 
 if __name__ == "__main__":
     try:
-        for entry in originals(Path(sys.argv[1]).resolve(strict=True)):
+        for entry in originals(Path(sys.argv[1]).resolve(strict=True), "--allow-deleted" in sys.argv[2:]):
             print(repr(str(entry)))
     except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
         sys.exit(f"git管理外の原本を確認できませんでした（{exc}）")
