@@ -70,21 +70,30 @@ ensure_tab() {
 # 起動した Chrome は、open -g で起動しても自分で前面へ出てくる（2026-11-11 実測。最初の約5秒に何度か取る）。
 # 別作業の手元を奪わないよう、起動の前に前面だったアプリを覚え、Chrome が前面を取ったら戻す。
 # 人が自分で別のアプリへ移ったときは、Chrome ではないので触らない。
-front_pid() {
-  osascript -e 'tell application "System Events" to return unix id of first application process whose frontmost is true' 2>/dev/null || true
+# System Events の応答待ちで無人起動が止まらないよう、AppKit で直接調べる。
+# 引数なしなら前面の PID を返し、引数ありなら起動したブラウザだけから前面を戻す。
+front_app() {
+  /usr/bin/osascript -l JavaScript -e '
+    ObjC.bindFunction("alarm", ["unsigned int", ["unsigned int"]])
+    $.alarm(2)
+    ObjC.import("AppKit")
+    function run(args) {
+      const current = $.NSWorkspace.sharedWorkspace.frontmostApplication
+      const pid = current.processIdentifier
+      if (!args.length) return pid
+      if (pid === Number(args[0]) || ObjC.unwrap(current.bundleURL.path) !== args[1]) return
+      const prev = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(args[0]))
+      if (prev && !prev.isTerminated) prev.activateWithOptions($.NSApplicationActivateIgnoringOtherApps)
+    }
+  ' "$@" 2>/dev/null
 }
 PREV_FRONT=""
-save_front() { PREV_FRONT="$(front_pid)"; }
-give_back_front() {  # give_back_front <回数>   0.5 秒おきに見て、Chrome が前面なら元へ戻す
+save_front() { PREV_FRONT="$(front_app)" || PREV_FRONT=""; }
+give_back_front() {
   [ -n "$PREV_FRONT" ] || return 0
-  local now name i
+  local i
   for i in $(seq "$1"); do
-    now="$(front_pid)"
-    if [ -n "$now" ] && [ "$now" != "$PREV_FRONT" ]; then
-      name="$(osascript -e "tell application \"System Events\" to return name of first application process whose unix id is $now" 2>/dev/null || true)"
-      [ "$name" = "$APP" ] &&
-        osascript -e "tell application \"System Events\" to set frontmost of (first application process whose unix id is $PREV_FRONT) to true" >/dev/null 2>&1
-    fi
+    front_app "$PREV_FRONT" "$APP_PATH" >/dev/null || { PREV_FRONT=""; return 0; }
     sleep 0.5
   done
 }
