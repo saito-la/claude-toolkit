@@ -241,7 +241,7 @@ export function project(data, records, day, open) {
       ['判断','督促','依頼'].includes(item.label) && /返す|回答|伝える|送る|依頼|頼む|承認/.test(item.action);
     // 頼んだ直後は次の行へ進めるよう「今決める」から外し、止まったら戻す
     const now = errand?.state === 'stuck' || errand?.state !== 'running' && !!(ask || pin || item.added) ||
-      errand?.state !== 'running' && !shown.has(item.no) && !!(item.urgent || item.priority || due && due <= day || unblocks);
+      errand?.state !== 'running' && (item.no == null || !shown.has(item.no)) && !!(item.urgent || item.priority || due && due <= day || unblocks);
     shown.add(item.no);
     items.push({ ...item, ask, now, ...(pin ? { pin, initial: true } : {}),
       ...(errand && !off ? { errand } : {}),
