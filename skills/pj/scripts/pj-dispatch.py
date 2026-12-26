@@ -495,7 +495,7 @@ def destination(row, dirs, active, agent):
         siblings = [k for k, d in dirs.items() if d == root or d.startswith(root + '/')]
         if len(siblings) != 1:
             sys.exit('同じ作業場に複数の履歴があり稼働中のIDを特定できないため停止')
-    if info.get('state') == 'blocked' or handle == os.environ.get('ORCA_TERMINAL_HANDLE'):
+    if info.get('state') in ('blocked', 'waiting') or handle == os.environ.get('ORCA_TERMINAL_HANDLE'):
         sys.exit('確認待ちまたは自分自身のため追加送信しない')
     return handle
 

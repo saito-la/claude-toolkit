@@ -35,7 +35,7 @@ if '--help' in args:
 if Path(sys.argv[0]).stem != 'orca':
     print(json.dumps([dict(sessionId='aaaa')] if active else []))
     sys.exit()
-a = dict(agentType=name, address='term_test', state='working', hasLivePty=True)
+a = dict(agentType=name, address='term_test', state=os.environ.get('STATE', 'working'), hasLivePty=True)
 t = dict(handle='term_test', agentIdentity=name, connected=True, writable=True, worktreePath=cwd)
 if active == 'unknown':
     t['agentIdentity'] = None
@@ -241,6 +241,13 @@ class Routing(unittest.TestCase):
             self.assertIn(TASK,calls[-1][2])
             self.assertNotIn('起動して',calls[-1][2])
         self.assertFalse(self.calls('worktree create'))
+
+    def test_live_but_asking(self):
+        # 本人の返事を待っている会話に割り込まない。どちらの呼び名になるかはエージェントで違う
+        self.seed()
+        for state in ('blocked', 'waiting'):
+            self.invoke('claude', LIVE='yes', STATE=state, success=False)
+        self.assertFalse(self.calls('orchestration send') + self.calls('worktree create'))
 
     def test_other_and_new(self):
         self.seed()
