@@ -123,3 +123,32 @@ test('済んだ・担当ではないは翌日も戻さず、台帳の行を直�
   assert.equal(verdicts([rec('done'), rec('top', { key: '2' })], rows).length, 0);
   assert.equal(verdicts([rec('hide'), rec('later', { key: '2' })], rows).length, 0);
 });
+
+test('AI に頼んだ用件は、処理中・片付いた・止まったで置き場を変え、頼んだ時点の操作として取り消す', () => {
+  const data = sample({ extra: '【最優先】' });
+  const item = data.items[0], open = () => new Set(item.keys);
+  const ask = { key: 'q', op: 'errand', id: item.id, day, news: ['aaa'], urgent: false, text: '議題に載せて' };
+  const end = state => ({ key: 'r', op: 'errand-end', target: 'q', day, state });
+  const running = project(data, [ask], day, open);
+  assert.deepEqual([running.items[0].errand.state, running.items[0].now, running.undo], ['running', false, undefined]);
+  // 処理中が直前でも、その前の操作を取り消し先にしない
+  assert.equal(project(data, [{ ...ask, key: '0', op: 'top' }, ask], day, open).undo, undefined);
+  const done = project(data, [ask, end('done')], day, open);
+  assert.deepEqual([done.items[0].errand.state, done.items[0].now, done.items[0].initial, done.undo], ['done', false, false, 'q']);
+  assert.equal(done.version, running.version);
+  assert.equal(project(data, [ask, end('done')], next, open).items.length, 0);
+  assert.equal(project(data, [ask, end('done')], next, open).undo, undefined);
+  const kept = project(data, [ask, { ...end('done'), keep: true }], next, open).items[0];
+  assert.deepEqual([kept.errand.state, kept.now], ['done', true]);
+  const stuck = project(data, [ask, end('stuck')], day, open);
+  assert.deepEqual([stuck.items[0].errand.state, stuck.items[0].now, stuck.undo], ['stuck', true, undefined]);
+  assert.equal(project(data, [ask, end('stuck')], next, open).items[0].errand.state, 'stuck');
+  // 台帳の行が無くなれば、案件のセッションで片付いたとみなす
+  assert.equal(project(data, [ask, end('stuck')], day, () => new Set()).items[0].errand.state, 'done');
+  const back = project(data, [ask, end('done'), { key: 'u', op: 'undo', target: 'q', day }], day, open);
+  assert.deepEqual([back.items[0].errand, back.items[0].now], [undefined, true]);
+  // 結果の記録が後から付いても、直前の操作は本人の操作のまま
+  assert.equal(project(data, [ask, { ...ask, key: 'd', op: 'done' }, end('done')], day, open).undo, 'd');
+  // 朝の処理は、頼んだ用件を「済んだ」として台帳へ反映しない
+  assert.deepEqual(verdicts([{ ...ask, keys: item.keys }, end('done')], () => ['- [ ] 見直す']), []);
+});
