@@ -22,6 +22,9 @@
  * 印は 閉じた・要確認・ずれた・送った・予約した・下書き・届いた・鍵なし・変化なし の組み合わせ。「下書き」は Gmail の未送信の下書きで、
  * 項目が求める送信が済んだ証拠にはならない。送るべき項目に「下書き」だけが付いていれば、まだ送っていない。
  * 結果は data/evidence.json にも書く。
+ *
+ * 設定の decisions.log があれば、使い手が画面で「済んだ」「担当ではない」とした台帳の行を最初に出す
+ * （扱いは ../docs/design.md「画面の判断を台帳へ」）。
  */
 import { readFileSync, writeFileSync, existsSync, statSync } from 'fs';
 import { execFileSync } from 'child_process';
@@ -31,11 +34,30 @@ import { instance } from './lib/instance.mjs';
 import { viewFile, viewName } from './lib/today-actions.mjs';
 import { accessToken as tokenOf } from './lib/google.mjs';
 import { header, myAddresses, kindOf } from './lib/gmail-kind.mjs';
+import { verdicts } from './lib/decisions.mjs';
+import { decisionLog } from './lib/decision-log.mjs';
 
 const INST = instance();
 const GMAIL = INST.cfg.gmail;
 const argv = process.argv.slice(2);
 const opt = (name) => { const i = argv.indexOf(name); return i === -1 ? null : argv[i + 1]; };
+
+if (INST.cfg.decisions.log) {
+  const ledgers = new Map();
+  const rowsOf = (path) => {
+    if (!ledgers.has(path)) { try { ledgers.set(path, readFileSync(`${PROJECTS}/${path}`, 'utf8').split(/\r?\n/)); } catch { ledgers.set(path, []); } }
+    return ledgers.get(path);
+  };
+  try {
+    const found = verdicts(decisionLog(INST), rowsOf);
+    console.log(`画面の判断で、台帳に未反映の行 ${found.length} 件`);
+    for (const v of found) {
+      const at = new Date(v.time).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      console.log(`［${v.op === 'done' ? '済んだ' : '担当ではない'}］${at} 「${v.action}」${v.title === v.action ? '' : `（${v.title}）`}\n  ${v.path}:${v.line} ${v.row}`);
+    }
+    console.log('');
+  } catch (e) { console.log(`⚠ 画面の判断の記録を読めない（${e.message}）。台帳への反映は次の回に回す\n`); }
+}
 
 const TODAY = viewFile(INST);
 if (!existsSync(TODAY)) { console.log(viewName(INST) + ' がまだ無い。前回からの変化を見る項目は無い'); process.exit(0); }

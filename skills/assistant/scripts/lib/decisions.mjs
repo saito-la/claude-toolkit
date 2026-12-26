@@ -124,6 +124,29 @@ export function board(source, visible, input = {}, rows = {}) {
   return { day, items, deadlines, summary: visible.match(/^持ち時間 .+$/m)?.[0], edition: hash([source, items, deadlines]) };
 }
 
+// 一覧から外す操作。done（済んだ）と other（本人の担当ではない）は朝の処理が台帳にも反映する。hide は画面から外すだけの古い記録
+const OFF = ['done','other','hide','later'];
+const VERDICT = ['done','other'];
+
+// 画面で done・other とした行動のうち、台帳の行が今も未処理のもの。rowsOf(path) は台帳の行の並びを返す。
+// 台帳を閉じるか直すと本文が変わって鍵が合わなくなるので、反映済みの控えは要らない。
+export function verdicts(records, rowsOf) {
+  const undone = new Set(records.filter(r => r.op === 'undo').map(r => r.target));
+  const last = new Map();
+  for (const r of records) if (!undone.has(r.key) && [...OFF,'top'].includes(r.op)) last.set(r.id, r);
+  const out = [];
+  for (const r of last.values()) {
+    if (!VERDICT.includes(r.op)) continue;
+    for (const key of r.keys || []) {
+      const path = key.match(/^ledger:(.+):[0-9a-f]{64}$/)?.[1];
+      if (!path) continue;
+      const at = rowsOf(path).findIndex(row => /^\s*- \[[ !]\]\s/.test(row) && ledgerKey(path, row) === key);
+      if (at >= 0) out.push({ op: r.op, time: r.time, action: r.action, title: r.title, path, line: at + 1, row: rowsOf(path)[at].trim() });
+    }
+  }
+  return out;
+}
+
 const plain = s => s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
 
 // 画面で足した行動。外すまで翌日以降も出す。台帳の行は、朝の一覧に載ればそちらへ寄せ、閉じていれば翌日から出さない。
@@ -152,7 +175,7 @@ function orderOf(active, day, { known, moved }) {
     const id = moved.get(r.id) || r.id;
     if (r.day !== day || !known.has(id)) continue;
     const at = pins.indexOf(id);
-    if (['top','add','hide','later'].includes(r.op)) {
+    if (['top','add',...OFF].includes(r.op)) {
       if (at >= 0) pins.splice(at, 1);
       if (['top','add'].includes(r.op)) pins.unshift(id);
     } else if (r.op === 'up') {
@@ -169,7 +192,7 @@ function orderOf(active, day, { known, moved }) {
 // open は、今も未処理の台帳の行の鍵（ledgerKey）の集合を返す関数。前日までに足した台帳の行があるときだけ呼ぶ。
 export function project(data, records, day, open) {
   const undone = new Set(records.filter(r => r.op === 'undo').map(r => r.target));
-  const active = records.filter(r => !undone.has(r.key) && (['hide','later','add'].includes(r.op) ||
+  const active = records.filter(r => !undone.has(r.key) && ([...OFF,'add'].includes(r.op) ||
     r.op === 'top' || ['up','down'].includes(r.op) && r.day === day));
   const extra = additions(data, active, day, open);
   const pins = orderOf(active, day, extra);
@@ -182,13 +205,13 @@ export function project(data, records, day, open) {
     const last = history.at(-1);
     const due = item.dates[0];
     const near = due && due <= dayAfter(day, 3);
-    const off = last && ['hide','later'].includes(last.op);
+    const off = last && OFF.includes(last.op);
     const returned = off && (item.news.some(id => !last.news.includes(id)) ||
       [item.start, ...item.dates].some(d => d && last.day < d && d <= day) ||
       item.urgent && !last.urgent && day > last.day);
-    const hidden = off && !returned && (last.op === 'hide' || day < last.until);
+    const hidden = off && !returned && (last.op !== 'later' || day < last.until);
     if (hidden) {
-      if (near || item.urgent) warnings.push(item);
+      if ((near || item.urgent) && !VERDICT.includes(last.op)) warnings.push(item);
       continue;
     }
     const ask = history.length >= 3 && history.slice(-3).every(r => r.op === 'later');
@@ -203,6 +226,7 @@ export function project(data, records, day, open) {
       ...(work.has(item.id) ? { work: work.get(item.id) } : {}) });
   }
   items.sort((a, b) => (a.pin || Infinity) === (b.pin || Infinity) ? 0 : (a.pin || Infinity) - (b.pin || Infinity));
-  const last = active.findLast(r => r.day === day || r.op !== 'top');
+  // 前日までの done・other は台帳に反映済みのことがあるので、取り消せるのは当日だけ
+  const last = active.findLast(r => r.day === day || !['top',...VERDICT].includes(r.op));
   return { ...data, items, warnings, undo: last?.key, version: hash([data.edition, records.length, records.at(-1)?.key, day]) };
 }

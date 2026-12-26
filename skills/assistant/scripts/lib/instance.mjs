@@ -40,6 +40,7 @@ export const DEFAULTS = {
   gmail: null,
   mailFiles: [],
   ledgers: { roots: ['.'], exclude: [] },
+  decisions: { log: null }, // 一覧を見る画面が書く判断の記録（jsonl）。evidence.mjs と predictions.mjs が読む
   features: { appleNotes: false, done: false, sessions: false, checkNames: false, pjLinks: false, workload: false, mailAutopilot: false, forecast: false, mailSections: false, actionsOnly: false, fitToday: false, todayFile: true },
   appleNotes: { title: 'Capture' },
   sessions: { command: null }, // features.sessions のときのセッション記録の集計の道具（ctx・gaps を持つもの）

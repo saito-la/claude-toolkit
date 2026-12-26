@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { board, ledgerKey, project } from '../skills/assistant/scripts/lib/decisions.mjs';
+import { board, ledgerKey, project, verdicts } from '../skills/assistant/scripts/lib/decisions.mjs';
 
 const day = '2030-02-01', next = '2030-02-02', later = '2030-02-03';
 function sample({ n = 1, line = 7, text = '見直す', extra = '', mail = 'aaa', child = '' } = {}) {
@@ -100,4 +100,26 @@ test('セッションを開いた印は残り、取り消しの対象にしな�
   const data = three(), [a, b] = data.items.map(i => i.id);
   const view = project(data, [rec('1', 'top', b), rec('2', 'work', a, { time: 'T' })], day);
   assert.deepEqual([names(view), view.undo, view.items[1].work], ['乙甲丙', '1', 'T']);
+});
+test('済んだ・担当ではないは翌日も戻さず、台帳の行を直すまで反映の対象に出す', () => {
+  const [item] = original.items;
+  const row = '- [ ] 見直す', key = ledgerKey('a.md', row);
+  assert.ok(item.keys.includes(key));
+  const rec = (op, extra = {}) => ({ ...hide, op, keys: item.keys, action: item.action, title: item.title, ...extra });
+  for (const op of ['done','other']) {
+    const view = project(original, [rec(op)], next);
+    assert.equal(view.items.length, 0);
+    assert.equal(view.warnings.length, 0);
+    assert.equal(view.undo, undefined);
+    assert.equal(project(original, [rec(op)], day).undo, '1');
+    assert.equal(project(sample({ mail: 'bbb' }), [rec(op)], next).items.length, 1);
+    const found = verdicts([rec(op)], () => ['## 見出し', '', row]);
+    assert.deepEqual(found.map(v => [v.op, v.path, v.line]), [[op, 'a.md', 3]]);
+  }
+  const rows = () => [row];
+  assert.equal(verdicts([rec('done')], () => ['- [x] 見直す 済み：根拠']).length, 0);
+  assert.equal(verdicts([rec('other')], () => [row + ' 担当外：根拠']).length, 0);
+  assert.equal(verdicts([rec('done'), { op: 'undo', target: '1' }], rows).length, 0);
+  assert.equal(verdicts([rec('done'), rec('top', { key: '2' })], rows).length, 0);
+  assert.equal(verdicts([rec('hide'), rec('later', { key: '2' })], rows).length, 0);
 });

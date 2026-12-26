@@ -16,6 +16,9 @@
  *   3. `- [x]` にして行末に根拠を足し、archive-action-items.py で退避する
  *   4. git 管理下の台帳だけ、その2ファイルを commit・push する。手元の他の変更は巻き込まない
  * 既定は dry-run。
+ *
+ * --not-mine を付けると、使い手が自分の担当ではないとした行に印を足す。閉じも退避もせず、行末に「担当外：<根拠>」を足して
+ * commit・push する。入力と書き込み前の確かめは同じ（../docs/design.md「画面の判断を台帳へ」）。
  */
 import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { execFileSync, spawnSync } from 'child_process';
@@ -26,6 +29,7 @@ import { appendRows } from './lib/csv.mjs';
 
 const ARCHIVE = expandHome(instance().cfg.archiveScript);
 const APPLY = process.argv.includes('--apply');
+const NOT_MINE = process.argv.includes('--not-mine');
 // Windows の Python の公式の導入は python3 を作らない（python と py だけ）
 const PYTHON = process.platform === 'win32' ? 'python' : 'python3';
 const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
@@ -103,6 +107,12 @@ for (const it of items) {
   const cur = lines[it.line - 1] ?? '';
   if (!/^\s*- \[[ !]\]/.test(cur)) { it.skip = `${it.line}行が未完了の行でない`; continue; }
   if (!cur.includes(it.match)) { it.skip = `${it.line}行に「${it.match}」が無い（行がずれた）`; continue; }
+  if (NOT_MINE) {
+    if (cur.includes(' 担当外：')) { it.skip = 'もう担当外の印がある'; continue; }
+    lines[it.line - 1] = cur.trimEnd() + ` 担当外：${it.evidence}（${instance().cfg.name} が ${today} に記入）`;
+    byFile.get(it.abs).items.push(it);
+    continue;
+  }
   if (/予約送信|送信予約/.test(it.evidence) || [...pending].some((id) => cur.includes(id) || it.evidence.includes(id))) {
     it.skip = '予約中または送信要確認。実送信を確かめるまで期限を残す';
     continue;
@@ -111,23 +121,23 @@ for (const it of items) {
   byFile.get(it.abs).items.push(it);
 }
 for (const it of items) if (it.skip) console.log(`✗ ${it.path} ${it.line}行：${it.skip}`);
-for (const [abs, f] of byFile) for (const it of f.items) console.log(`✓ ${it.path} ${it.line}行を閉じる：${it.evidence}`);
+for (const [abs, f] of byFile) for (const it of f.items) console.log(`✓ ${it.path} ${it.line}行${NOT_MINE ? 'に担当外の印を足す' : 'を閉じる'}：${it.evidence}`);
 if (!APPLY) { console.log('dry-run。--apply で実行します。'); process.exit(0); }
 
 const touched = new Map();
 for (const [abs, f] of byFile) {
   if (!f.items.length) continue;
   writeFileSync(abs, f.lines.join(f.eol));
-  execFileSync(PYTHON, [ARCHIVE, abs], { stdio: 'inherit' });
+  if (!NOT_MINE) execFileSync(PYTHON, [ARCHIVE, abs], { stdio: 'inherit' });
   const it = f.items[0];
-  if (!it.tracked) { console.log(`・${it.path} は git 管理外。退避までで止める`); continue; }
+  if (!it.tracked) { console.log(`・${it.path} は git 管理外。${NOT_MINE ? '書き込み' : '退避'}までで止める`); continue; }
   if (!touched.has(it.repo)) touched.set(it.repo, []);
   const arch = join(dirname(abs), 'action-items-archive.md');
-  touched.get(it.repo).push(abs, ...(existsSync(arch) ? [arch] : []));
+  touched.get(it.repo).push(abs, ...(!NOT_MINE && existsSync(arch) ? [arch] : []));
 }
 
 // 閉じた行の控え。predictions.mjs の答え合わせが「実際にやったこと」として読む（docs/design.md「記録と答え合わせ」）
-{
+if (!NOT_MINE) {
   const stamp = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Tokyo' });
   appendRows(instance().file('data', 'closed.csv'), ['date', 'time', 'path', 'line', 'match', 'evidence'],
     [...byFile.values()].flatMap((f) => f.items).map((it) => ({ date: stamp.slice(0, 10), time: stamp.slice(11, 16), path: it.path, line: it.line, match: it.match, evidence: it.evidence })));
@@ -136,7 +146,7 @@ for (const [abs, f] of byFile) {
 // 4. commit・push
 for (const [repo, files] of touched) {
   git(repo, 'add', '--', ...files);
-  git(repo, 'commit', '-q', '-m', `${instance().cfg.name}: 済んでいた行を閉じて退避する\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, '--', ...files);
+  git(repo, 'commit', '-q', '-m', `${instance().cfg.name}: ${NOT_MINE ? '使い手の担当ではない行に印を足す' : '済んでいた行を閉じて退避する'}\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, '--', ...files);
   const out = tryGit(repo, 'push', '-q');
   console.log(out === null ? `⚠ ${repo}：push に失敗。手で push する` : `↑ ${repo}：commit・push した`);
 }

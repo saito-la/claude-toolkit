@@ -23,6 +23,7 @@ import { parseForecast, numberedItems, itemNumbers, REASON_KINDS } from './lib/f
 import { appendRows, readRows } from './lib/csv.mjs';
 
 import { sourceFile, viewFile } from './lib/today-actions.mjs';
+import { decisionLog } from './lib/decision-log.mjs';
 const INST = instance();
 requireFeature('forecast', '今日の見立て');
 const argv = process.argv.slice(2);
@@ -215,10 +216,22 @@ function similar(a, b) {
 }
 const SIM = 0.2;
 
+// 使い手が画面で「済んだ」とした台帳の行。台帳を閉じるのは翌朝なので、closed.csv の日付では当日の実績にならない
+function doneOnScreen(ymd) {
+  if (!INST.cfg.decisions.log) return [];
+  let log;
+  try { log = decisionLog(INST); } catch (e) { console.log(`⚠ 画面の判断の記録を読めない（${e.message}）`); return []; }
+  const undone = new Set(log.filter((r) => r.op === 'undo').map((r) => r.target));
+  return log.filter((r) => r.op === 'done' && r.day === ymd && !undone.has(r.key)).flatMap((r) => (r.sources || [])
+    .map((s) => s.match(/^(\S+\.md) (\d+)行$/)).filter(Boolean)
+    .map((m) => ({ date: ymd, path: m[1], line: m[2], evidence: `画面で済んだとした「${r.action}」` })));
+}
+
 function actualsOf(ymd, cand, projects) {
   const startMs = Date.parse(`${ymd}T00:00:00+09:00`);
   const endMs = startMs + 86_400_000;
   const closed = readRows(INST.file('data', 'closed.csv')).filter((r) => r.date === ymd);
+  closed.push(...doneOnScreen(ymd));
   const sent = (cand?.sent?.messages || []).filter((m) => {
     const t = Date.parse(m.date);
     return !m.scheduled && t >= startMs && t < endMs;

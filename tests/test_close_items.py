@@ -56,3 +56,18 @@ class CloseItems(unittest.TestCase):
                 self.assertEqual(body, git('show', f'HEAD:{folder}/action-items.md'))
             self.assertIn('verified', git('show', 'origin/main:ok/action-items-archive.md'))
             self.assertEqual(git('rev-parse', 'HEAD'), git('rev-parse', 'origin/main'))
+            # 担当外の印：閉じも退避もせず、行末に足して push する。2回目は何もしない
+            (repo / 'other').mkdir()
+            (repo / 'other/action-items.md').write_text('## Tasks\n- [!] sample\n', encoding='utf-8')
+            git('add', 'other')
+            git('commit', '-qm', 'other', '--', 'other')
+            git('push', '-q')
+            for _ in range(2):
+                subprocess.run(['node', str(ROOT / 'skills/assistant/scripts/close-items.mjs'), '--not-mine', '--apply'],
+                               cwd=home, env=env, input='example/other/action-items.md\t2\tsample\treason', text=True, check=True)
+            row = git('show', 'origin/main:other/action-items.md').splitlines()[1]
+            self.assertTrue(row.startswith('- [!] sample 担当外：reason'))
+            self.assertEqual(1, row.count('担当外'))
+            self.assertFalse((repo / 'other/action-items-archive.md').exists())
+            self.assertNotIn('other', (home / 'data/closed.csv').read_text(encoding='utf-8'))
+            self.assertEqual(before, git('diff', '--cached'))
