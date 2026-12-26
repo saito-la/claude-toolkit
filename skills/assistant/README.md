@@ -140,6 +140,7 @@ node ~/.claude/skills/assistant/scripts/auth-google.mjs .google-work.json docume
   - `forecast`：「今日の見立て」の節と、答え合わせ（`predictions.mjs`。`docs/design.md`「今日の見立て」「記録と答え合わせ」）
   - `fitToday`（既定は無効）は`actionsOnly`と`workload`を併用し、持ち時間を超える候補を折りたたむ。選び方は[本人の行動だけの一覧](docs/design.md#本人の行動だけの一覧)
   - `actionsOnly`（既定は無効）を有効にすると、[本人の行動だけの一覧](docs/design.md#本人の行動だけの一覧)を出す。作業稿は生成端末の`data/`に置く
+  - `todayFile`（既定 true。これだけは既定で有効）を false にすると、`today.md`を作らず、点検を通った一覧を生成端末の`data/today-view.md`に控えるだけにする。一覧を画面で見る使い手向けで、`actionsOnly`が要る。`open-today.mjs`は使えず、`dispatch.mjs --item`は生成端末だけで動く
   - `mailSections`：「受信トレイ」「下書き」の節（`docs/design.md`「受信トレイと下書きの節」）
   - `mailAutopilot`：受信メールの自動処理の本番（`mail-autopilot.mjs --live`）。試運転はこれが無くても回る
 - `appleNotes.title`（既定 `Capture`）：取り込むノートの名前

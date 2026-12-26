@@ -6,6 +6,11 @@ import { TODO_SECTIONS, canonSection } from '../today-refs.mjs';
 export const sourceFile = inst => inst.cfg.features.actionsOnly
   ? inst.file('data', 'today-source.md') : inst.file('today.md');
 
+// 点検を通った一覧。features.todayFile が false なら today.md を作らず、生成端末の data/ にだけ控える（判断の画面・再点検・次回の照合が読む）。
+export const viewFile = inst => inst.cfg.features.todayFile
+  ? inst.file('today.md') : inst.file('data', 'today-view.md');
+export const viewName = inst => inst.cfg.features.todayFile ? 'today.md' : '今日の一覧';
+
 export const stripLinks = (t) => t.replace(/\[([^\]]*)\]\([^)]*\)/g, '').replace(/https?:\/\/\S+/g, '').replace(/‹[^›]*›/g, '').trim();
 export const minutesOf = (t) => {
   const m = stripLinks(t).match(/(?:約|[（(])\s*(?:(\d+)\s*時間\s*(?:(\d+)\s*分)?|(\d+)\s*分)/);
@@ -138,7 +143,7 @@ export function actionsOf(text, input = null) {
 // 再点検・締切登録で別の日や編集中の作業稿を使わない。
 export function checkedSource(inst) {
   const text = readFileSync(sourceFile(inst), 'utf8');
-  if (inst.cfg.features.actionsOnly && displayOf(inst, text) !== readFileSync(inst.file('today.md'), 'utf8'))
-    throw new Error('作業稿とtoday.mdが一致しない。差分を確認してcheck-today.mjs --renderをやり直す');
+  if (inst.cfg.features.actionsOnly && displayOf(inst, text) !== readFileSync(viewFile(inst), 'utf8'))
+    throw new Error('作業稿と' + viewName(inst) + 'が一致しない。差分を確認してcheck-today.mjs --renderをやり直す');
   return text;
 }

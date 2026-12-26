@@ -40,6 +40,7 @@ import { promisify } from 'util';
 import { instance, HOME, PROJECTS } from './lib/instance.mjs';
 import { ledgerPaths } from './ledgers.mjs';
 import { markStep, stepsOn, localYmd } from './lib/steps.mjs';
+import { viewFile, viewName } from './lib/today-actions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ENGINE = dirname(HERE);
@@ -163,9 +164,9 @@ const dateOf = (text) => text?.match(/^# .*?(\d{4}-\d{2}-\d{2})/m)?.[1] ?? null;
 /** { git, tracked, fetched, local, upstream, pushed }。today.md を git に入れるインスタンスでは origin の版を見る */
 function todayState() {
   let localText = null;
-  try { localText = readFileSync(INST.file('today.md'), 'utf8'); } catch {}
+  try { localText = readFileSync(viewFile(INST), 'utf8'); } catch {}
   const st = { git: !!gitTop(INST.dir), tracked: false, fetched: false, local: dateOf(localText), upstream: null, pushed: false };
-  if (!st.git || git(INST.dir, 'ls-files', '--error-unmatch', 'today.md') === null) return st;
+  if (!CFG.features.todayFile || !st.git || git(INST.dir, 'ls-files', '--error-unmatch', 'today.md') === null) return st;
   st.tracked = true;
   st.fetched = git(INST.dir, 'fetch', '-q') !== null;
   const up = git(INST.dir, 'show', '@{u}:./today.md');
@@ -175,7 +176,7 @@ function todayState() {
 }
 const describeToday = (t) => (t.tracked
   ? `origin の today.md：${t.upstream ?? '読めない'}${t.fetched ? '' : '（fetch に失敗。前回 fetch した時点の版）'}・手元：${t.local ?? '無い'}${t.pushed ? '（同じ）' : '（origin と違う）'}`
-  : `today.md：${t.local ?? '無い'}（git に入れていないので手元の版を見る）`);
+  : `${viewName(INST)}：${t.local ?? '無い'}（git に入れていないので手元の版を見る）`);
 
 // ── 同期 ─────────────────────────────────────────────────
 // 台帳を探す範囲は collect.mjs と同じ（ledgers.mjs の ledgerPaths）
@@ -403,7 +404,7 @@ function verify(today) {
     if (!t.fetched) problems.push('fetch に失敗し、origin の today.md を確かめられない');
     else if (t.upstream !== today) problems.push(`origin の today.md の日付が ${t.upstream ?? '読めない'}（今日は ${today}）`);
     else if (!t.pushed) problems.push('手元の today.md が origin と違う（push していないか、push の後に書き換えた）');
-  } else if (t.local !== today) problems.push(`today.md の日付が ${t.local ?? '読めない'}（今日は ${today}）`);
+  } else if (t.local !== today) problems.push(`${viewName(INST)} の日付が ${t.local ?? '読めない'}（今日は ${today}）`);
   if (problems.length) return problems; // 今日の today.md が無ければ、点検と控えは見ても意味が無い
   for (const s of ['check-today', 'check-names']) {
     const r = spawnSync(process.execPath, [join(HERE, `${s}.mjs`)], { cwd: INST.dir, encoding: 'utf8' });
@@ -438,7 +439,7 @@ function statusCmd() {
   const t = todayState();
   console.log(describeToday(t));
   if (insideHolder(s) && s.task !== 'update' && (t.tracked ? t.upstream : t.local) === today) {
-    console.log(`→ 今日の today.md は作ってある。前の回の続きなので、today.md は作り直さず init の後半（記録用の文書へ移す・締切のタスク・2w）から進める（${DOC}「4. init の手順」）`);
+    console.log(`→ 今日の ${viewName(INST)} は作ってある。前の回の続きなので、作り直さず init の後半（記録用の文書へ移す・締切のタスク・2w）から進める（${DOC}「4. init の手順」）`);
   }
   if (s?.live && !insideHolder(s)) {
     console.log('→ 無人の処理が終わるまで待つ。このセッションでは init・update を進めない');
@@ -517,7 +518,7 @@ async function runCmd() {
     say(`同期\n${r.lines.join('\n')}`);
     if (!r.ok) { say('同期できないので止まる'); return 1; }
     PROMPT = withHeld(r.held);
-    if (updating && todayState().local !== today) throw new Error('今日のtoday.mdが無いためupdateを中止');
+    if (updating && todayState().local !== today) throw new Error('今日の' + viewName(INST) + 'が無いためupdateを中止');
     if (!updating && notesOn()) say(`Apple Notes の取り込み\n${importNotes(true)}`);
     say(`claude（${H.model} / ${H.effort ?? "既定"}）で ${SUB} を走らせる。打ち切り ${H.timeoutMinutes} 分`);
     const c = await runClaude(owner, args);
@@ -532,7 +533,7 @@ async function runCmd() {
       say(`今日の ${SUB} は終わっていない（次に呼ばれたら最初から流し直す）\n${problems.map((x) => `  ✖ ${x}`).join('\n')}`);
       return 1;
     }
-    if (updating) { say('updateの終了と今日のtoday.mdを確認した'); return 0; }
+    if (updating) { say('updateの終了と今日の' + viewName(INST) + 'を確認した'); return 0; }
     markStep('init');
     say('✅ 今日の init が全部終わったことを確かめ、記録した');
     return 0;

@@ -36,7 +36,7 @@ import { accessToken as tokenOf } from './lib/google.mjs';
 import { header, myAddresses, kindOf } from './lib/gmail-kind.mjs';
 import { mentions } from './lib/mail-files.mjs';
 
-import { sourceFile, displayOf, checkedSource, stripLinks, minutesOf } from './lib/today-actions.mjs';
+import { sourceFile, viewFile, displayOf, checkedSource, stripLinks, minutesOf } from './lib/today-actions.mjs';
 const INST = instance();
 const render = process.argv.includes('--render');
 const explicit = process.argv.slice(2).find((a) => !a.startsWith('--'));
@@ -478,7 +478,7 @@ try {
 if (!problems.length && render) {
   if (readFileSync(target, 'utf8') !== source) throw new Error('点検中に作業稿が変わった。再点検する');
   if (displayOf(INST, source) !== visible) throw new Error('点検中に持ち時間が変わった。再点検する');
-  writeFileSync(INST.file('today.md'), visible);
+  writeFileSync(viewFile(INST), visible);
 }
 for (const a of alerts) console.warn('⚠ ' + a);
 if (!problems.length) {

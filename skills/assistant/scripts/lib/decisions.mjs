@@ -124,31 +124,85 @@ export function board(source, visible, input = {}, rows = {}) {
   return { day, items, deadlines, summary: visible.match(/^持ち時間 .+$/m)?.[0], edition: hash([source, items, deadlines]) };
 }
 
-export function project(data, records, day) {
+const plain = s => s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+
+// 画面で足した行動。外すまで翌日以降も出す。台帳の行は、朝の一覧に載ればそちらへ寄せ、閉じていれば翌日から出さない。
+function additions(data, active, day, open) {
+  const known = new Set(data.items.map(i => i.id));
+  const moved = new Map(), added = [];
+  let live;
+  for (const r of active) {
+    if (r.op !== 'add' || known.has(r.id)) continue;
+    const same = r.ledger && data.items.find(i => i.keys.includes(r.ledger));
+    if (same) { moved.set(r.id, same.id); continue; }
+    if (r.ledger && r.day !== day && open && !(live ??= open()).has(r.ledger)) continue;
+    known.add(r.id);
+    const title = plain(r.text);
+    added.push({ no: null, id: r.id, title, action: title, section: '追記', added: true, initial: true,
+      dates: [], urgent: false, priority: false, minutes: null, news: [], keys: r.ledger ? [r.ledger] : [],
+      sources: [r.ledger ? r.path + ' ' + r.line + '行' : '画面で追記'], text: r.text, path: r.path, line: r.line });
+  }
+  return { added, known, moved };
+}
+
+// その日だけの並び。top・add は先頭へ、up・down は隣と入れ替える。並びに無い行の up は末尾に足し、末尾の down は並びから外す。
+function orderOf(active, day, { known, moved }) {
+  const pins = [];
+  for (const r of active) {
+    const id = moved.get(r.id) || r.id;
+    if (r.day !== day || !known.has(id)) continue;
+    const at = pins.indexOf(id);
+    if (['top','add','hide','later'].includes(r.op)) {
+      if (at >= 0) pins.splice(at, 1);
+      if (['top','add'].includes(r.op)) pins.unshift(id);
+    } else if (r.op === 'up') {
+      if (at < 0) pins.push(id);
+      else if (at > 0) pins.splice(at - 1, 2, id, pins[at - 1]);
+    } else if (r.op === 'down' && at >= 0) {
+      if (at === pins.length - 1) pins.pop();
+      else pins.splice(at, 2, pins[at + 1], id);
+    }
+  }
+  return pins;
+}
+
+// open は、今も未処理の台帳の行の鍵（ledgerKey）の集合を返す関数。前日までに足した台帳の行があるときだけ呼ぶ。
+export function project(data, records, day, open) {
   const undone = new Set(records.filter(r => r.op === 'undo').map(r => r.target));
-  const active = records.filter(r => ['hide','later'].includes(r.op) && !undone.has(r.key));
+  const active = records.filter(r => !undone.has(r.key) && (['hide','later','add'].includes(r.op) ||
+    r.op === 'top' || ['up','down'].includes(r.op) && r.day === day));
+  const extra = additions(data, active, day, open);
+  const pins = orderOf(active, day, extra);
+  // 案件のセッションを開いた記録（op: work）。並びにも取り消しにも入れない
+  const work = new Map(records.filter(r => r.op === 'work').map(r => [extra.moved.get(r.id) || r.id, r.time]));
   const items = [], warnings = [], shown = new Set();
-  for (const item of data.items) {
-    const history = active.filter(r => r.id === item.id);
+  for (const item of [...extra.added, ...data.items]) {
+    // 先頭へ上げた・足し直した行は、前に外していても再び出す
+    const history = active.filter(r => (extra.moved.get(r.id) || r.id) === item.id && !['up','down'].includes(r.op));
     const last = history.at(-1);
     const due = item.dates[0];
     const near = due && due <= dayAfter(day, 3);
-    const returned = last && (item.news.some(id => !last.news.includes(id)) ||
+    const off = last && ['hide','later'].includes(last.op);
+    const returned = off && (item.news.some(id => !last.news.includes(id)) ||
       [item.start, ...item.dates].some(d => d && last.day < d && d <= day) ||
       item.urgent && !last.urgent && day > last.day);
-    const hidden = last && !returned && (last.op === 'hide' || day < last.until);
+    const hidden = off && !returned && (last.op === 'hide' || day < last.until);
     if (hidden) {
       if (near || item.urgent) warnings.push(item);
       continue;
     }
     const ask = history.length >= 3 && history.slice(-3).every(r => r.op === 'later');
+    const pin = pins.indexOf(item.id) + 1;
     // 時間が短いだけの作業は入れない。複数の手順がある場合は最初の一手を示す。
     const unblocks = item.minutes > 0 && item.minutes <= 2 &&
       ['判断','督促','依頼'].includes(item.label) && /返す|回答|伝える|送る|依頼|頼む|承認/.test(item.action);
-    const now = ask || !shown.has(item.no) && !!(item.urgent || item.priority || due && due <= day || unblocks);
+    const now = !!(ask || pin || item.added) ||
+      !shown.has(item.no) && !!(item.urgent || item.priority || due && due <= day || unblocks);
     shown.add(item.no);
-    items.push({ ...item, ask, now });
+    items.push({ ...item, ask, now, ...(pin ? { pin, initial: true } : {}),
+      ...(work.has(item.id) ? { work: work.get(item.id) } : {}) });
   }
-  const last = active.at(-1);
+  items.sort((a, b) => (a.pin || Infinity) === (b.pin || Infinity) ? 0 : (a.pin || Infinity) - (b.pin || Infinity));
+  const last = active.findLast(r => r.day === day || r.op !== 'top');
   return { ...data, items, warnings, undo: last?.key, version: hash([data.edition, records.length, records.at(-1)?.key, day]) };
 }

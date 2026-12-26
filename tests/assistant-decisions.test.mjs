@@ -58,3 +58,46 @@ test('予定とメモの鍵は行動の表現と別に持つ', () => {
   assert.deepEqual(items[0].keys,['event:abc']);
   assert.match(items[1].keys[0],/^memo:/);
 });
+const rec = (key, op, id, extra = {}) => ({ key, op, id, day, news: [], ...extra });
+const three = () => {
+  const s = '# 朝 ' + day + '\n## やること\n1. 甲 ‹a.md:1›\n2. 乙 ‹a.md:2›\n3. 丙 ‹a.md:3›';
+  return board(s, s, {}, { 'a.md:1': '- [ ] 甲', 'a.md:2': '- [ ] 乙', 'a.md:3': '- [ ] 丙' });
+};
+const names = view => view.items.map(i => i.action).join('');
+test('先頭へ上げた順はその日だけ効き、上下と取り消しで入れ替わる', () => {
+  const data = three(), [a, b, c] = data.items.map(i => i.id);
+  const log = [rec('1', 'top', b), rec('2', 'top', c)];
+  const view = project(data, log, day);
+  assert.equal(names(view), '丙乙甲');
+  assert.deepEqual(view.items.map(i => [i.pin, i.now]), [[1, true], [2, true], [undefined, false]]);
+  assert.equal(names(project(data, [...log, rec('3', 'up', b)], day)), '乙丙甲');
+  assert.equal(names(project(data, [...log, rec('3', 'down', c)], day)), '乙丙甲');
+  assert.equal(names(project(data, [...log, rec('3', 'up', a)], day)), '丙乙甲');
+  assert.equal(project(data, [...log, rec('3', 'down', b)], day).items.filter(i => i.pin).length, 1);
+  assert.equal(names(project(data, [...log, { op: 'undo', target: '2' }], day)), '乙甲丙');
+  assert.equal(names(project(data, log, next)), '甲乙丙');
+  assert.equal(project(data, log, next).undo, undefined);
+});
+test('外した行を先頭へ上げると戻り、外した行は順から抜ける', () => {
+  const data = three(), [a, b] = data.items.map(i => i.id);
+  assert.equal(names(project(data, [rec('1', 'hide', b), rec('2', 'top', b)], day)), '乙甲丙');
+  const view = project(data, [rec('1', 'top', a), rec('2', 'top', b), rec('3', 'hide', b)], day);
+  assert.deepEqual(view.items.map(i => i.pin), [1, undefined]);
+});
+test('足した文は外すまで残り、台帳の行は一覧に載れば寄せ、閉じれば翌日から出ない', () => {
+  const data = three();
+  const free = rec('1', 'add', 'free', { text: '電話する' });
+  const key = ledgerKey('b.md', '- [ ] 丁'), row = rec('2', 'add', 'row', { text: '[丁](https://example.org)', ledger: key, path: 'b.md', line: 4 });
+  assert.equal(names(project(data, [free, row], day)), '丁電話する甲乙丙');
+  assert.equal(names(project(data, [free, row], next, () => new Set([key]))), '電話する丁甲乙丙');
+  assert.equal(names(project(data, [free, row], next, () => new Set())), '電話する甲乙丙');
+  assert.equal(names(project(data, [free, rec('3', 'hide', 'free')], next)), '甲乙丙');
+  const listed = { ...row, ledger: ledgerKey('a.md', '- [ ] 丙') };
+  assert.equal(names(project(data, [listed], day)), '丙甲乙');
+  assert.equal(project(data, [listed], day).items.length, 3);
+});
+test('セッションを開いた印は残り、取り消しの対象にしない', () => {
+  const data = three(), [a, b] = data.items.map(i => i.id);
+  const view = project(data, [rec('1', 'top', b), rec('2', 'work', a, { time: 'T' })], day);
+  assert.deepEqual([names(view), view.undo, view.items[1].work], ['乙甲丙', '1', 'T']);
+});

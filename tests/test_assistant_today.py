@@ -127,6 +127,20 @@ class Today(unittest.TestCase):
         self.write('data/today-source.md', draft.replace('配分案', '予算'))
         self.invoke(code=1)
 
+    def test_without_today_file(self):
+        self.write('assistant.json', dict(features=dict(todayFile=False)))
+        self.assertIn('actionsOnly', subprocess.run(['node', str(ENGINE / 'check-today.mjs')], cwd=self.root, env=self.env,
+                                                    capture_output=True, encoding='utf-8').stderr)
+        self.write('assistant.json', dict(features=dict(actionsOnly=True, todayFile=False)))
+        self.write('data/today-source.md', '# 今日 2032-03-01\n## やること\n1. 案を選ぶ 10:00\n## 掲載判定\n判断 1\n')
+        self.invoke(code=1)
+        self.invoke('check-today', '--render')
+        self.invoke()
+        self.assertFalse((self.root / 'today.md').exists())
+        self.assertIn('案を選ぶ', (self.root / 'data/today-view.md').read_text(encoding='utf-8'))
+        self.assertIn('今日の一覧：2032-03-01', self.invoke('headless', 'status'))
+        self.invoke('open-today', '--no-open', code=1)
+
     def test_fit_today(self):
         self.write('assistant.json', dict(features=dict(actionsOnly=True, workload=True, fitToday=True)))
         draft = """# 今日 2032-03-01

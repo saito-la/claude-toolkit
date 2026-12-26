@@ -17,7 +17,7 @@ import { execFileSync } from 'child_process';
 import { refsOf, projectOf, PROJECTS, QUICK, INBOX, DRAFTS, canonSection } from './today-refs.mjs';
 import { instance, requireFeature, need, expandHome } from './lib/instance.mjs';
 
-import { sourceFile } from './lib/today-actions.mjs';
+import { sourceFile, viewName } from './lib/today-actions.mjs';
 const INST = instance();
 requireFeature('pjLinks', 'pj リンク');
 const PJ_LINK = expandHome(need('pjLinks.link'));
@@ -65,7 +65,7 @@ lines.forEach((text, li) => {
       return list.slice(0, 3).map((n) => `「${(rows[n - 1] || '').replace(/^\s*- \[[ !x]\]\s*/, '').replace(/\*\*/g, '').slice(0, 50)}…」`).join('');
     };
     const ledger = [[file, ns], ...rest].map(([f, list]) => `${f} の ${quote(f, list)}${list.length > 3 ? ` ほか${list.length - 3}行` : ''}`).join('、');
-    const prompt = `${INST.cfg.name} の today.md（${day}）の「${section}」から。${ASK[section] || '次の項目を進めてください'}：${body}\n台帳は ${ledger}。`;
+    const prompt = `${INST.cfg.name} の ${viewName(INST)}（${day}）の「${section}」から。${ASK[section] || '次の項目を進めてください'}：${body}\n台帳は ${ledger}。`;
     const label = project.split('/').pop();
     jobs.push([project, label, prompt.replace(/\t/g, ' ').replace(/\n/g, ' '), file, ns.join(',')].join('\t'));
     slots.push({ li });

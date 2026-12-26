@@ -14,10 +14,11 @@
  */
 import { readFileSync, readdirSync, existsSync } from 'fs';
 import { instance, requireFeature, expandHome } from './lib/instance.mjs';
+import { viewFile } from './lib/today-actions.mjs';
 
 const INST = instance();
 requireFeature('checkNames', '人名漢字の点検');
-const target = process.argv[2] || INST.file('today.md');
+const target = process.argv[2] || viewFile(INST);
 const text = readFileSync(target, 'utf8');
 
 const corpus = [readFileSync(INST.file('data', 'candidates.json'), 'utf8')];

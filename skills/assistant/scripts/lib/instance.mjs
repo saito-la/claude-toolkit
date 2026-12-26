@@ -40,7 +40,7 @@ export const DEFAULTS = {
   gmail: null,
   mailFiles: [],
   ledgers: { roots: ['.'], exclude: [] },
-  features: { appleNotes: false, done: false, sessions: false, checkNames: false, pjLinks: false, workload: false, mailAutopilot: false, forecast: false, mailSections: false, actionsOnly: false, fitToday: false },
+  features: { appleNotes: false, done: false, sessions: false, checkNames: false, pjLinks: false, workload: false, mailAutopilot: false, forecast: false, mailSections: false, actionsOnly: false, fitToday: false, todayFile: true },
   appleNotes: { title: 'Capture' },
   sessions: { command: null }, // features.sessions のときのセッション記録の集計の道具（ctx・gaps を持つもの）
   checkNames: { sources: [], wikiEntities: null },
@@ -116,6 +116,8 @@ export function instance() {
   const cfg = merge(JSON.parse(readFileSync(join(dir, CONFIG_NAME), 'utf8')));
   if (cfg.features.fitToday && !(cfg.features.actionsOnly && cfg.features.workload))
     throw new Error('fitTodayにはactionsOnlyとworkloadが必要');
+  if (!cfg.features.todayFile && !cfg.features.actionsOnly)
+    throw new Error('todayFileをfalseにするにはactionsOnlyが必要');
   cfg.name ??= basename(dir);
   cached = {
     dir,

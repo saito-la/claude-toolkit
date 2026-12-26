@@ -23,11 +23,12 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { instance, requireFeature, need, expandHome } from './lib/instance.mjs';
 import { TODO_SECTIONS, canonSection } from './today-refs.mjs';
+import { viewFile, viewName } from './lib/today-actions.mjs';
 
 const INST = instance();
 requireFeature('pjLinks', '作業の振り分け');
 const PJ_OPEN = expandHome(need('pjLinks.open'));
-const TODAY = INST.file('today.md');
+const TODAY = viewFile(INST);
 const NAME = INST.cfg.name;
 
 const argv = process.argv.slice(2);
@@ -66,7 +67,7 @@ if (ITEM) {
     if (h) { section = canonSection(h[1].trim()); continue; }
     if (TODO_SECTIONS.includes(section) && text.startsWith(`${ITEM}. `)) { line = text; found = section; break; }
   }
-  if (!line) { console.error(`today.md の「${TODO_SECTIONS.join('」「')}」に ${ITEM} 番が無い`); process.exit(1); }
+  if (!line) { console.error(`${viewName(INST)} の「${TODO_SECTIONS.join('」「')}」に ${ITEM} 番が無い`); process.exit(1); }
 
   const links = [...line.matchAll(/\[([^\]]+)\]\((pj:\/\/open\?[^)]+)\)/g)].map(([, label, url]) => {
     const q = new URL(url).searchParams;
@@ -99,7 +100,7 @@ if (ITEM) {
       .replace(/\[([^\]]+)\]\((pj:\/\/[^)]+)\)/g, '')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1（$2）')
       .trim();
-    prompt = `${NAME} の today.md（${day}）の「${found}」${ITEM} から。次の項目を進めてください：${body}`;
+    prompt = `${NAME} の ${viewName(INST)}（${day}）の「${found}」${ITEM} から。次の項目を進めてください：${body}`;
   }
   prompt += `\n\n${stdinText}`;
 } else {

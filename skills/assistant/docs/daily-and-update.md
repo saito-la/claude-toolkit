@@ -1,7 +1,7 @@
 # 朝の一式と日中の更新
 
 作成日：2026-10-18
-改訂日：2026-12-20
+改訂日：2026-12-26
 
 ## 1. 呼び方と前提
 
@@ -87,7 +87,7 @@ init では、載せる候補のすべて（印に関わらず）を、プロジ
    - 渡すもの：前日の日付と見出し（書式は `../scripts/lib/date-heading.mjs`）、`design.md`「やったことの記録」の場所、`<sessions>`（`features.sessions` のとき）
    - サブエージェントが行うこと：主な材料は git のコミットと作業ログで、作業ログの無いセッションと使った機だけを `<sessions> gaps --date <前日>` で拾う（jsonl を直に読まない）。`doc-done.mjs --heading "<前日の見出し>"` の dry-run を見てから `--apply` し、書いた行をそのまま返す
    - 本体は返った行を報告に使う
-   - `features.actionsOnly`の場合、以下と6章の`today.md`の執筆先は[本人の行動だけの一覧](design.md#本人の行動だけの一覧)の作業稿。`predictions.mjs record`（行動がない日は省く）とリンク化は自動で作業稿を読む。`check-today.mjs --render`で生成し、通常の点検後に`today.md`だけを渡す。
+   - `features.actionsOnly`の場合、以下と6章の`today.md`の執筆先は[本人の行動だけの一覧](design.md#本人の行動だけの一覧)の作業稿。`predictions.mjs record`（行動がない日は省く）とリンク化は自動で作業稿を読む。`check-today.mjs --render`で生成し、通常の点検後に`today.md`だけを渡す。`features.todayFile`が false なら`today.md`は作らず、`--render`は`data/today-view.md`に控える。そのとき、`today.md`の commit・push と開く操作（4の4と7、6の5と6、8）は行わず、見立ての控えなど他のファイルは従来どおり commit・push する。
 4. today.md を作る
    - 材料：`evidence.mjs`（2.3）と `data/candidates.json`。セッションの途中なら先に `collect.mjs` を流し直す
    - すべての候補を Sonnet のサブエージェントで確かめる（2.4）。確かめ方は `design.md`「1件ずつの完了確認」「期限の扱い」。インスタンスの `overview.md` にある使い手固有の決まりも当てる
@@ -194,6 +194,8 @@ init では、載せる候補のすべて（印に関わらず）を、プロジ
 - claude のログインを OS の資格情報の保管庫から読む端末（Mac）では、SSH のセッションから走らせると未ログインになる。GUI のセッション（launchd の LaunchAgent など）で走らせる
 
 ## 8. 別の端末で開く
+
+`features.todayFile`が false のインスタンスには当てはまらない（一覧はインスタンスの画面で見る）。
 
 today.md は、無人の入口を走らせる端末（init）か、update を言った端末が書いて push する。ほかの端末の clone は pull するまで古い。開くときは `node <エンジン>/scripts/open-today.mjs` を使う（2026-11-30 決定）。別の写しは作らない。
 

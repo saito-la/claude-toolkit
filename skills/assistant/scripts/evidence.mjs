@@ -25,9 +25,10 @@
  */
 import { readFileSync, writeFileSync, existsSync, statSync } from 'fs';
 import { execFileSync } from 'child_process';
-import { dirname, basename } from 'path';
+import { dirname, basename, relative } from 'path';
 import { refsOf, PROJECTS, FORECAST } from './today-refs.mjs';
 import { instance } from './lib/instance.mjs';
+import { viewFile, viewName } from './lib/today-actions.mjs';
 import { accessToken as tokenOf } from './lib/google.mjs';
 import { header, myAddresses, kindOf } from './lib/gmail-kind.mjs';
 
@@ -36,13 +37,13 @@ const GMAIL = INST.cfg.gmail;
 const argv = process.argv.slice(2);
 const opt = (name) => { const i = argv.indexOf(name); return i === -1 ? null : argv[i + 1]; };
 
-const TODAY = INST.file('today.md');
-if (!existsSync(TODAY)) { console.log('today.md がまだ無い。前回からの変化を見る項目は無い'); process.exit(0); }
+const TODAY = viewFile(INST);
+if (!existsSync(TODAY)) { console.log(viewName(INST) + ' がまだ無い。前回からの変化を見る項目は無い'); process.exit(0); }
 
 // 前回の today.md の commit の時刻。git に入れていなければ、today.md を最後に書いた時刻
 function lastWritten() {
   try {
-    const ct = execFileSync('git', ['-C', INST.dir, 'log', '-1', '--format=%ct', '--', 'today.md'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const ct = execFileSync('git', ['-C', INST.dir, 'log', '-1', '--format=%ct', '--', relative(INST.dir, TODAY)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     if (ct) return new Date(Number(ct) * 1000);
   } catch { /* git の外 */ }
   return statSync(TODAY).mtime;

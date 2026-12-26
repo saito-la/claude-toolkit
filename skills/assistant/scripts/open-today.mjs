@@ -15,6 +15,10 @@ import { existsSync, readFileSync } from 'fs';
 import { instance } from './lib/instance.mjs';
 
 const INST = instance();
+if (!INST.cfg.features.todayFile) {
+  console.error('✗ today.md を作らない設定（features.todayFile が false）。一覧はインスタンスの画面で見る');
+  process.exit(1);
+}
 const git = (...a) => execFileSync('git', ['-C', INST.dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const tryGit = (...a) => { try { return git(...a); } catch { return null; } };
 const stop = (msg) => { console.error(`✗ ${msg}`); process.exit(1); };

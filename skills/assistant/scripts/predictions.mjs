@@ -22,7 +22,7 @@ import { refsOf, projectOf, TODO_SECTIONS, canonSection, FORECAST } from './toda
 import { parseForecast, numberedItems, itemNumbers, REASON_KINDS } from './lib/forecast.mjs';
 import { appendRows, readRows } from './lib/csv.mjs';
 
-import { sourceFile } from './lib/today-actions.mjs';
+import { sourceFile, viewFile } from './lib/today-actions.mjs';
 const INST = instance();
 requireFeature('forecast', '今日の見立て');
 const argv = process.argv.slice(2);
@@ -181,9 +181,10 @@ const gitOut = (cwd, ...a) => { try { return execFileSync('git', a, { cwd, encod
 /** その日の最後の today.md から「今日着手する」の節を読む（使い手が付けた着手順。正解データ） */
 function goldOf(ymd, threadOf) {
   const end = new Date(Date.parse(`${addDays(ymd, 1)}T00:00:00+09:00`)).toISOString();
-  const rev = gitOut(INST.dir, 'log', '--until', end, '-1', '--format=%H', '--', 'today.md');
+  // today.md を作らない設定では、次に作り直すまで残る控えを読む（init は作り直す前に答え合わせをする）
+  const rev = INST.cfg.features.todayFile && gitOut(INST.dir, 'log', '--until', end, '-1', '--format=%H', '--', 'today.md');
   let text = rev ? gitOut(INST.dir, 'show', `${rev}:today.md`) : '';
-  if (!text && existsSync(INST.file('today.md'))) text = readFileSync(INST.file('today.md'), 'utf8');
+  if (!text && existsSync(viewFile(INST))) text = readFileSync(viewFile(INST), 'utf8');
   // 使い手が朝に書いた Plan: の控え（collect.mjs が data/plan-YYYYMMDD.txt に残す）。出所の鍵の無い行は、要旨の文字の近さで見立てと照らす
   const planFile = INST.file('data', `plan-${ymd.replace(/-/g, '')}.txt`);
   const planLines = existsSync(planFile) ? readFileSync(planFile, 'utf8').split('\n').filter((l) => l.trim()) : [];

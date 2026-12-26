@@ -67,6 +67,6 @@ const steps = [
   cfg.features.fitToday
     ? '当日分の選び方はdesign.md「本人の行動だけの一覧」を優先する。作業稿を空き時間で切らない。'
     : '「やること」は capacity に収まる量だけを載せる。',
-  cfg.features.actionsOnly ? '本人の行動だけを表示する設定。上の出力・収集メッセージは作業稿に適用し、design.md「本人の行動だけの一覧」を優先する。data/today-source.mdを作り、check-today.mjs --renderでtoday.mdを生成する。' : '',
+  cfg.features.actionsOnly ? '本人の行動だけを表示する設定。上の出力・収集メッセージは作業稿に適用し、design.md「本人の行動だけの一覧」を優先する。data/today-source.mdを作り、check-today.mjs --renderで' + (cfg.features.todayFile ? 'today.mdを生成する。' : '一覧を確定する。today.mdは作らず、commitもしない（features.todayFile が false）。') : '',
 ];
 emit(`${steps.join('')}\n${notes ? `${notes}\n\n` : ''}${collected}`);
