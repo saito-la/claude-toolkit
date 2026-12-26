@@ -1,7 +1,7 @@
 # Orca
 
 作成日：2026-11-04
-改訂日：2026-12-12
+改訂日：2026-12-27
 
 ## 1. Orca の性質
 
@@ -42,6 +42,7 @@ pwsh -NoProfile -File <このフォルダ>/orca-install-windows.ps1
 
 - TLS の傍受への対処は、利用者の環境変数（`NODE_EXTRA_CA_CERTS` か `NODE_OPTIONS=--use-system-ca`）がそのまま Orca に受け継がれる。Mac の LaunchAgent に当たるものは要らない
 - Claude Code の中から Orca を起動すると、Orca が `CLAUDE_CODE_CHILD_SESSION` などを受け継ぎ、Orca の画面から開いた claude が記録を残さない。スクリプトはそれらを外して起動する。手で起動するならスタートメニューから起動する
+- 網（Cisco Umbrella など）が部分取得の要求にファイル全体を返す端末では、Orca の差分更新が数十GBに膨らむ。[orca-updater-guard.py](orca-updater-guard.py) を `py -3 <このフォルダ>/orca-updater-guard.py --install` で定期実行に入れると、更新が全体取得になる。部分取得が効く端末では登録されない。仕組みと決まりは同スクリプトの冒頭
 - 作業場は Mac と同じく `~/orca/workspaces/<リポジトリ>/<名前>` に置かれる。pj から開くときの違いは `skills/pj/README.md`「9. Windows」
 
 ## 3. 画面での設定

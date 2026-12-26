@@ -200,7 +200,9 @@ if step != "ok":
         subprocess.run(["git", "-C", str(wt), "-c", "user.name=T", "-c", "user.email=t@example.org", "-c",
                         "core.hooksPath=disabled", "commit", "--allow-empty", "-qm", "x"], check=True)
     fail("Permission denied: folder in use")
-r = subprocess.run(["git", "-C", str(here / "main"), "worktree", "remove", str(wt)], capture_output=True, text=True)
+force = ["--force"] if "--force" in args else []
+r = subprocess.run(["git", "-C", str(here / "main"), "worktree", "remove", *force, str(wt)],
+                   capture_output=True, text=True)
 if r.returncode:
     fail(r.stderr)
 print(json.dumps({"ok": True, "result": {"removed": True}}))
@@ -238,7 +240,7 @@ class Removal(unittest.TestCase):
         subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
                         "-c", "core.hooksPath=disabled", *args], cwd=self.main, check=True, capture_output=True)
 
-    def go(self, plan, *argv, only=True):
+    def go(self, plan, *argv, only=True, force=False):
         """plan の動きをする偽の orca で片付けを1回走らせ、（記録, rm の回数, 出力）を返す。"""
         (self.root / "plan").write_text(plan)
         for name in ("calls", "cleanup.log"):
@@ -259,7 +261,7 @@ class Removal(unittest.TestCase):
             self.sweep.main()
         calls = self.root / "calls"
         lines = [json.loads(x) for x in calls.read_text(encoding="utf-8").splitlines()] if calls.exists() else []
-        self.assertFalse(any("--force" in x for x in lines))
+        self.assertEqual({"--force" in x for x in lines if x[:2] == ["worktree", "rm"]} - {force}, set())
         log = self.sweep.LOG.read_text(encoding="utf-8") if self.sweep.LOG.exists() else ""
         return log, sum(x[:2] == ["worktree", "rm"] for x in lines), out.getvalue()
 
@@ -335,3 +337,73 @@ class Removal(unittest.TestCase):
         (self.wt / "sub").rmdir()
         self.assertEqual(self.sweep.deleted_files(self.wt), [])
         self.assertEqual(self.go("")[1], 0)
+
+    def add_submodule(self):
+        """作業場にサブモジュールを足して統合し、サブモジュールの作業ツリーを返す。"""
+        env = patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "protocol.file.allow",
+                                      "GIT_CONFIG_VALUE_0": "always"})
+        env.start()
+        self.addCleanup(env.stop)
+        src, sub = self.root / "sub-src", self.wt / "vendor/部品"
+        self.git("init", "-b", "main", str(src))
+        (src / ".gitignore").write_text("data/")
+        self.git("-C", str(src), "add", ".")
+        self.git("-C", str(src), "commit", "-m", "init")
+        self.git("init", "--bare", str(self.root / "sub.git"))
+        self.git("-C", str(src), "push", str(self.root / "sub.git"), "main")
+        self.git("-C", str(self.root / "sub.git"), "symbolic-ref", "HEAD", "refs/heads/main")
+        self.git("-C", str(self.wt), "submodule", "add", str(self.root / "sub.git"), "vendor/部品")
+        self.git("-C", str(self.wt), "commit", "-m", "sub")
+        self.git("-C", str(self.wt), "push", "origin", "HEAD:main")
+        return sub
+
+    def test_clean_submodule_is_removed_with_force(self):
+        self.add_submodule()
+        log, n, _ = self.go("", force=True)
+        self.assertEqual(n, 1)
+        self.assertIn("閉じて消した", log)
+        self.assertFalse(self.wt.exists())
+
+    def test_submodule_work_is_kept(self):
+        def commit(sub):
+            self.git("-C", str(sub), "commit", "--allow-empty", "-m", "x")
+
+        def detached(sub):
+            self.git("-C", str(sub), "checkout", "--detach")
+            commit(sub)
+            self.git("-C", str(self.wt), "commit", "-am", "pin")
+            self.git("-C", str(self.wt), "push", "origin", "HEAD:main")
+
+        def side_branch(sub):
+            self.git("-C", str(sub), "checkout", "-b", "side")
+            commit(sub)
+            self.git("-C", str(sub), "checkout", "main")
+
+        def stash(sub):
+            (sub / ".gitignore").write_text("data/ x")
+            self.git("-C", str(sub), "stash")
+
+        def original(sub):
+            (sub / "data").mkdir()
+            (sub / "data/original.pdf").touch()
+
+        def hidden_edit(sub):  # 親の status に出ない設定でも見つける
+            self.git("-C", str(self.wt), "config", "submodule.vendor/部品.ignore", "all")
+            (sub / "new.txt").touch()
+
+        def deinit(sub):
+            self.git("-C", str(self.wt), "submodule", "deinit", "-f", "--all")
+
+        def offline(sub):
+            self.git("-C", str(sub), "remote", "set-url", "origin", str(self.root / "missing.git"))
+
+        for change, why in ((detached, "リモートに無い"), (side_branch, "リモートに無い"), (stash, "リモートに無い"),
+                            (original, "原本がある"), (hidden_edit, "に未コミットの変更"),
+                            (deinit, "記録が残っている"), (offline, "最新状態を確認できない")):
+            with self.subTest(change.__name__):
+                self.setUp()
+                change(self.add_submodule())
+                log, n, _ = self.go("")
+                self.assertEqual(n, 0)
+                self.assertIn(why, log)
+                self.assertTrue(self.wt.exists())

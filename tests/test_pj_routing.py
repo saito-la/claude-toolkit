@@ -197,6 +197,16 @@ class Routing(unittest.TestCase):
                 self.assertIn(str(self.root / 'Books'), line.split(cmd)[0])
                 self.assertNotIn('closed', line)
 
+    @unittest.skipIf(WIN, 'symlinkの作成に権限が要る')
+    def test_resume_from_account_profile(self):
+        # アカウントごとの設定は同じprojectsへのリンクを持つ。同じ会話を2件と数えると続きを選べない。
+        self.seed()
+        home = self.base / 'Library/Application Support/orca/claude-profiles/one/home'
+        home.mkdir(parents=True)
+        (home / 'projects').symlink_to(self.base / '.claude/projects')
+        for env in ({}, dict(CLAUDE_CONFIG_DIR=str(home))):
+            self.assertIn('再開', self.invoke('claude', '--dry-run', **env))
+
     def test_codex_resume_root(self):
         result = subprocess.run([BASH, self.pj/'pj-orca.sh', '--agent', 'codex', '--resume', 'bbbb',
                                  '--dir', str(self.root)], env=dict(self.env, PROVIDER='codex'),
