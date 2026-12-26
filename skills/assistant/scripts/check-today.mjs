@@ -35,6 +35,7 @@ import { instance, PROJECTS } from './lib/instance.mjs';
 import { accessToken as tokenOf } from './lib/google.mjs';
 import { header, myAddresses, kindOf } from './lib/gmail-kind.mjs';
 import { mentions } from './lib/mail-files.mjs';
+import { ymdIn } from './lib/ymd.mjs';
 
 import { sourceFile, viewFile, displayOf, checkedSource, stripLinks, minutesOf } from './lib/today-actions.mjs';
 const INST = instance();
@@ -470,7 +471,7 @@ try {
         for (const n of x.nums) if (!nums.has(n)) flag(at(x), `（No.${n}）に当たる項目が今日の一覧に無い`);
         if (!x.nums.length && !refsOf(x.text).length && !/#all\//.test(x.text)) flag(at(x), '項目への参照（No.N）が無い。答え合わせで実績と突き合わせられない');
       }
-      const ymd = (lines[0] || '').match(/\d{4}-\d{2}-\d{2}/)?.[0];
+      const ymd = ymdIn(lines[0]);
       if (ymd && !existsSync(INST.file('predictions', `${ymd}.md`))) problems.push(`  predictions/${ymd}.md が無い。predictions.mjs record で見立てを控える（朝の時点の見立てを答え合わせに残すため）`);
     }
   }

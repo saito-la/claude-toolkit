@@ -21,6 +21,7 @@ import { instance, requireFeature, PROJECTS } from './lib/instance.mjs';
 import { refsOf, projectOf, TODO_SECTIONS, canonSection, FORECAST } from './today-refs.mjs';
 import { parseForecast, numberedItems, itemNumbers, REASON_KINDS } from './lib/forecast.mjs';
 import { appendRows, readRows } from './lib/csv.mjs';
+import { ymdIn } from './lib/ymd.mjs';
 
 import { sourceFile, viewFile } from './lib/today-actions.mjs';
 import { decisionLog } from './lib/decision-log.mjs';
@@ -126,7 +127,7 @@ function signals() {
 function record() {
   const target = sourceFile(INST);
   const lines = readFileSync(target, 'utf8').split('\n');
-  const ymd = (lines[0] || '').match(/\d{4}-\d{2}-\d{2}/)?.[0];
+  const ymd = ymdIn(lines[0]);
   if (!ymd) { console.error('today.md の1行目に日付が無い'); process.exit(1); }
   const file = predFile(ymd);
   if (existsSync(file) && !argv.includes('--force')) { console.log(`predictions/${ymd}.md は既にある。朝の見立てを比べるので書き換えない（--force で書き直す）`); return; }

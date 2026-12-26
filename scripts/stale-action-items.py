@@ -7,7 +7,7 @@
 git blame で最後に書き換わった日が --months か月より前のものを数える。標準出力には台帳ごとの件数を
 多い順に出し、--csv を渡すと行の一覧（台帳・行番号・最終更新・行）を BOM 付き UTF-8 で書く。
 
-行に「（確かめた YYYY-MM-DD）」があれば、その日から --months か月は取り出さない。持ち主が見て
+行に「（確かめた 2027/2/19）」（以前の 2027-02-19 も読む）があれば、その日から --months か月は取り出さない。持ち主が見て
 残すと決めた行に書き足す印で、同じ行を毎回見せないため（action-items-convention.md「古い行の確認」）。
 
 git の管理下に無い台帳、Claude Code と Orca の作業場（.claude/worktrees・orca/workspaces）、
@@ -18,7 +18,12 @@ from datetime import datetime, timedelta, timezone
 
 SKIP = {'node_modules', 'vendor', '.git', 'worktrees'}
 OPEN = re.compile(r'\s*- \[ \]')
-CHECKED = re.compile(r'（確かめた (\d{4}-\d{2}-\d{2})）')
+CHECKED = re.compile(r'（確かめた (\d{4})[-/](\d{1,2})[-/](\d{1,2})）')
+
+
+def checked_on(text):
+    m = CHECKED.search(text)
+    return m and datetime(*map(int, m.groups()), tzinfo=timezone.utc)
 
 
 def ledgers(roots):
@@ -62,8 +67,8 @@ def main():
             if not OPEN.match(text):
                 continue
             open_n += 1
-            m = CHECKED.search(text)
-            checked = m and datetime.strptime(m.group(1), '%Y-%m-%d').replace(tzinfo=timezone.utc) >= cut
+            seen = checked_on(text)
+            checked = seen and seen >= cut
             if t < cut and not checked:
                 old_n += 1
                 found.append([path, n, t.astimezone().strftime('%Y-%m-%d'), text.strip()])

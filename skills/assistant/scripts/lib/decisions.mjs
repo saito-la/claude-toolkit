@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { canonSection, TODO_SECTIONS, refsOf, deadlineEntry, overdueReview } from '../today-refs.mjs';
 import { itemNumbers } from './forecast.mjs';
+import { ymdIn } from './ymd.mjs';
 import { minutesOf, stripLinks } from './today-actions.mjs';
 
 export const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -57,13 +58,13 @@ function sources(input, rows) {
       labels.push('作業用の文書 ' + memo[2] + '番 ' + memo[3] + '行');
     }
     if (!keys.length) keys.push('text:' + hash(clean(line)));
-    const start = line.match(/<!-- start:(\d{4}-\d\d-\d\d) -->/)?.[1];
+    const start = ymdIn(line.match(/<!-- start:([\d/-]+) -->/)?.[1]);
     return { keys: unique(keys), news: unique(news), dates, start, labels: unique(labels) };
   };
 }
 
 export function board(source, visible, input = {}, rows = {}) {
-  const day = source.split('\n')[0].match(/\d{4}-\d\d-\d\d/)?.[0];
+  const day = ymdIn(source.split('\n')[0]);
   if (!day || input.today && input.today !== day) throw Error('日付の不一致');
   const initial = new Set([...visible.split('<details>')[0].matchAll(/^(\d+)\. /gm)].map(m => +m[1]));
   const lookup = sources(input, rows);

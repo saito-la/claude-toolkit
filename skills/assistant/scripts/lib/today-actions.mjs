@@ -1,5 +1,6 @@
 // 全候補の照合に使う作業稿と、本人に表示する行動を分ける。
 import { itemNumbers } from './forecast.mjs';
+import { ymdIn } from './ymd.mjs';
 import { readFileSync } from 'node:fs';
 import { TODO_SECTIONS, canonSection } from '../today-refs.mjs';
 
@@ -68,7 +69,7 @@ function fit(out, tasks, capacity) {
 
 export function actionsOf(text, input = null) {
   const lines = text.split(/\r?\n/);
-  const day = lines[0].match(/^# .*?(\d{4}-\d\d-\d\d)/)?.[1];
+  const day = lines[0].startsWith('# ') && ymdIn(lines[0]);
   if (!day) throw new Error('作業稿の先頭に日付がない');
   const out = [lines[0]];
   const tasks = [];
