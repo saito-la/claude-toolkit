@@ -68,6 +68,9 @@ def claude_homes():
         roots.append(Path(os.environ['CLAUDE_CONFIG_DIR']))
     if WIN and os.environ.get('APPDATA'):
         roots.extend(Path(os.environ['APPDATA']).glob('orca/claude-profiles/*/home'))
+    elif not WIN:
+        # 動いている会話は起動したアカウントの設定からしか見えないので、別のアカウントの分も数える。
+        roots.extend((Path(HOME) / 'Library/Application Support/orca/claude-profiles').glob('*/home'))
     return sorted({root.resolve() for root in roots if root.is_dir()})
 
 
@@ -209,7 +212,8 @@ def recent(days):
     lo = datetime.now().timestamp() - days * 86400
     idx = load_index()
     seen, out, changed = set(), [], False
-    for f in (str(p) for h in claude_homes() for p in h.glob('projects/*/*.jsonl')):
+    # アカウントごとの設定は同じ projects へのリンクを持つ。実体で1つにしないと、同じ会話が2件になり続きを選べない。
+    for f in (str(p) for d in sorted({(h / 'projects').resolve() for h in claude_homes()}) for p in d.glob('*/*.jsonl')):
         seen.add(f)
         try:
             st = os.stat(f)
