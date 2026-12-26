@@ -21,7 +21,7 @@ import { instance, requireFeature, PROJECTS } from './lib/instance.mjs';
 import { refsOf, projectOf, TODO_SECTIONS, canonSection, FORECAST } from './today-refs.mjs';
 import { parseForecast, numberedItems, itemNumbers, REASON_KINDS } from './lib/forecast.mjs';
 import { appendRows, readRows } from './lib/csv.mjs';
-import { ymdIn } from './lib/ymd.mjs';
+import { slashDate, ymdIn } from './lib/ymd.mjs';
 
 import { sourceFile, viewFile } from './lib/today-actions.mjs';
 import { decisionLog } from './lib/decision-log.mjs';
@@ -145,10 +145,10 @@ function record() {
     const summary = stripLinks(head).replace(/（No\.[^）]*）/g, '').replace(/[。\s]+$/, '').trim();
     return [`${i + 1}. ${x.group === 'start' ? '着手' : '決めておく'}`, x.kind || 'その他', summary, stripLinks(rest.join('')).trim(), [...keys].join(' ')].join(SEP);
   });
-  const text = `# 今日の見立ての記録 ${ymd}
+  const text = `# 今日の見立ての記録 ${slashDate(ymd)}
 
-作成日：${ymd}
-改訂日：${ymd}
+作成日：${slashDate(ymd)}
+改訂日：${slashDate(ymd)}
 
 朝の today.md の「今日の見立て」の控え。翌朝の init が実績と突き合わせて、下の「答え合わせ」を書く。1行は「番号. 群 ｜ 理由の種類 ｜ 要旨 ｜ 理由 ｜ 出所の鍵」。出所の鍵は ledger=台帳:行、thread=Gmail のスレッド、project=プロジェクトで、答え合わせが実績と照らす。
 
@@ -339,7 +339,7 @@ function check() {
     const nDone = start.filter((r) => r.level === '完了').length;
     const nStarted = start.filter((r) => r.level === '着手').length;
     const body = [
-      `答え合わせ日：${TODAY}。正解データ（今日着手する）：${gold ? `あり（${gold.length} 件）` : 'なし。機械で読める実績で判定'}。`,
+      `答え合わせ日：${slashDate(TODAY)}。正解データ（今日着手する）：${gold ? `あり（${gold.length} 件）` : 'なし。機械で読める実績で判定'}。`,
       `着手する見込み ${start.length} 件のうち、当たり ${hits.length} 件（完了 ${nDone}・着手 ${nStarted}）、外れ ${judged.length - hits.length} 件、未判定 ${start.length - judged.length} 件。`,
       '',
       ...results.map((r) => `- ${r.no}. ${r.level}［${r.reason}］${r.summary}${r.evidence.length ? `：${r.evidence.join('・')}` : ''}${r.inGold ? `（今日着手する：${r.inGold}）` : ''}`),
@@ -348,7 +348,7 @@ function check() {
       ...extra.slice(0, 15).map((x) => `- ［${x.kind}］${x.text}`),
       ...(extra.length > 15 ? [`- ほか ${extra.length - 15} 件`] : []),
     ].join('\n');
-    const newText = pred.text.replace(/^## 答え合わせ[\s\S]*$/m, `## 答え合わせ\n\n${body}\n`).replace(/^改訂日：.*$/m, `改訂日：${TODAY}`);
+    const newText = pred.text.replace(/^## 答え合わせ[\s\S]*$/m, `## 答え合わせ\n\n${body}\n`).replace(/^改訂日：.*$/m, `改訂日：${slashDate(TODAY)}`);
     writeFileSync(predFile(ymd), newText);
 
     // 積む。同じ日を書き直すときは、その日の行を除いてから足す
