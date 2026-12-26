@@ -14,9 +14,13 @@
 - Orca が報告するエージェントが、作業中・許可待ち・入力待ちでない
 - 未コミットの変更が無く、origin/<既定ブランチ> に無いコミットが無い
 - git 管理外の原本が無い（pj-platform.sh の pj_ignored_originals。キャッシュやビルドの出力は数えない）
+- サブモジュールの中（入れ子も）にも、未コミットの変更・git 管理外の原本・リモートに無いコミットや stash が無い
 
-閉じ方は Orca の端末を閉じてから `orca worktree rm --delete-branch`（--force は使わない。Orca が未コミット等を
-確かめ直す）。ふつうは、終了の手順を終えたセッションの応答の終わりに、Stop フックが --only で切り離して呼び、
+閉じ方は Orca の端末を閉じてから `orca worktree rm --delete-branch`。ふつうは --force を付けず、Orca に未コミット等を
+確かめ直させる。サブモジュールを展開した作業場だけは、変更が無くても git が --force なしでは消さないので
+（2026-12-27）、上の確かめを消す直前にもう一度通してから --force を付ける。サブモジュールの git-dir は作業場ごとに
+あり、作業場と一緒に消えるため、中のコミットがどのブランチのものでもリモートにあることを求める。
+ふつうは、終了の手順を終えたセッションの応答の終わりに、Stop フックが --only で切り離して呼び、
 その作業場を閉じる。自分の端末を閉じるとそのセッションも止まるが、呼ぶのは応答を終えた後で、このプロセスは
 端末から切り離されているので、閉じた後も動き続ける。--only の判断は残す理由も含めて記録に残す。
 引数なしの呼び出しは、それが閉じ損ねたものの拾い直しで、wt-finish.sh の最後（自分の作業場は --exclude で外す。
@@ -239,7 +243,8 @@ def remove(orca, path, gd, fetched, delays):
         if not stamp:  # 検査の間に人が発言した
             note(path, "検査中に終了の印が外れたので残す")
             return
-        _, out = run([orca, "worktree", "rm", "--worktree", f"path:{path}", "--delete-branch", "--json"],
+        force = ["--force"] if module_dirs(gd) else []  # 中身は直前の blocker で確かめてある
+        _, out = run([orca, "worktree", "rm", "--worktree", f"path:{path}", "--delete-branch", *force, "--json"],
                      timeout=120, err=True)
         if '"removed": true' in out.replace('":true', '": true'):
             note(path, "終了済みの作業場を閉じて消した")
@@ -252,6 +257,61 @@ def remove(orca, path, gd, fetched, delays):
         reason = error_text(out)
         note(path, f"終了済みの作業場を消せなかった（{reason}）")
         print(f"消せなかった\t{path}\t{reason}")
+
+
+def module_dirs(gd):
+    """この作業場の git-dir の中にある、サブモジュールの git-dir（入れ子も）。"""
+    return {norm(p.parent) for p in (gd / "modules").rglob("HEAD") if (p.parent / "objects").is_dir()}
+
+
+def submodule_blocker(path, fetched, seen):
+    """展開済みのサブモジュールに、作業場と一緒に消してはいけないものがあれば理由を返す。seen に git-dir を足す。"""
+    rc, out = git(path, "ls-files", "--stage", "-z")
+    if rc != 0:
+        return "サブモジュールの一覧が読めない"
+    for rec in out.split(chr(0)):
+        if not rec.startswith("160000 "):
+            continue
+        name = rec.split(chr(9), 1)[1]
+        sub = Path(path) / name
+        if not (sub / ".git").exists():  # 展開していない
+            continue
+        gd = git_dir(sub)
+        if gd is None:
+            return f"サブモジュール {name} の git の状態が読めない"
+        seen.add(norm(gd))
+        rc, st = git(sub, "status", "--porcelain", "--ignore-submodules=none")
+        if rc != 0:
+            return f"サブモジュール {name} の git の状態が読めない"
+        if st.strip():
+            return f"サブモジュール {name} に未コミットの変更がある"
+        if gd not in fetched:
+            if git(sub, "fetch", "--quiet", "origin", timeout=60)[0]:
+                return f"サブモジュール {name} の origin の最新状態を確認できない"
+            fetched.add(gd)
+        # --all は stash とタグも含む。HEAD はブランチに載っていないコミットのため
+        rc, ahead = git(sub, "log", "--oneline", "-1", "HEAD", "--all", "--not", "--remotes")
+        if rc != 0:
+            return f"サブモジュール {name} とリモートの差が読めない"
+        if ahead.strip():
+            return f"サブモジュール {name} にリモートに無いコミットか stash がある"
+        why = ignored_originals(sub)
+        if why:
+            return f"サブモジュール {name} に{why}"
+        why = submodule_blocker(sub, fetched, seen)
+        if why:
+            return why
+    return None
+
+
+def ignored_originals(path, *opts):
+    rc, ign = run(["bash", "-c", 'source "$1"; pj_ignored_originals "${@:2}"', "_",
+                   str(HERE / "pj-platform.sh"), str(path), *opts])
+    if rc != 0:
+        return "確かめられない git 管理外のファイルがある"
+    if ign.strip():
+        return "git 管理外の原本がある（" + " ".join(ign.split()[:3]) + "）"
+    return None
 
 
 def blocker(path, fetched, allow_deleted=False):
@@ -275,12 +335,17 @@ def blocker(path, fetched, allow_deleted=False):
         return "origin との差が読めない"
     if ahead.strip():
         return f"origin/{default} に無いコミットがある"
-    rc, ign = run(["bash", "-c", 'source "$1"; pj_ignored_originals "${@:2}"', "_",
-                   str(HERE / "pj-platform.sh"), str(path), *(["--allow-deleted"] if allow_deleted else [])])
-    if rc != 0:
-        return "git 管理外の原本を確かめられない"
-    if ign.strip():
-        return "git 管理外の原本がある（" + " ".join(ign.split()[:3]) + "）"
+    why = ignored_originals(path, *(["--allow-deleted"] if allow_deleted else []))
+    if why:
+        return why
+    gd, seen = git_dir(path), set()
+    if gd is None:
+        return "git の状態が読めない"
+    why = submodule_blocker(path, fetched, seen)
+    if why:
+        return why
+    if module_dirs(gd) - seen:  # 展開を外したサブモジュールの記録。中のコミットを確かめていない
+        return "展開していないサブモジュールの記録が残っている"
     return None
 
 
