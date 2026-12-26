@@ -46,7 +46,7 @@ r = {'status --json':dict(reachable=True), 'repo list':dict(repos=[dict(path=cwd
      'worktree ps':dict(worktrees=[dict(path=cwd,agents=[a])] if active else []),
      'terminal list':dict(terminals=[t] if active else []),
      'worktree create':dict(worktree=dict(path=cwd))}.get(op, {})
-if op in ('worktree create','terminal create','orchestration send','terminal send'):
+if op in ('worktree create','worktree set','terminal create','orchestration send','terminal send'):
     with (base / 'calls').open('a') as f:
         print(json.dumps([op,args,sys.stdin.read() if op=='orchestration send' else '']),file=f)
     if os.environ.get('FAIL'):
@@ -150,6 +150,15 @@ class Routing(unittest.TestCase):
             args = self.calls('worktree create')[-1][1]
             self.assertIn(' '.join(want),' '.join(args))
             self.assertEqual(len([x for x in args if 'parent' in x]),1)
+
+    @unittest.skipIf(WIN, '表示名は Mac だけで使う')
+    def test_label_names_new_workspace(self):
+        self.invoke('claude',query=QUERY.format('claude')+'a')
+        self.assertEqual(self.calls('worktree set'),[])
+        self.invoke('claude',query=QUERY.format('claude')+'b',PJ_ORCA_LABEL='書架の整理')
+        args = self.calls('worktree set')[-1][1]
+        self.assertEqual(args[args.index('--display-name')+1],'書架の整理 · Books')
+        self.assertEqual(len(self.calls('worktree create')),2)
 
     def script_text(self, args):
         line = args[args.index('--command')+1]

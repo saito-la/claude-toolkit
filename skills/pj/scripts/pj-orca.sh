@@ -47,6 +47,9 @@
 # 並び：PJ_ORCA_PARENT に Orca の bot の名前を置くと、新しい作業場を一覧でその bot の下に並べる。
 # 置かない・その名前の bot がこの端末に無いときは、独立した作業場にする。
 #
+# 名前：PJ_ORCA_LABEL に用件を置くと、新しい作業場を一覧に「用件 · 案件のフォルダ名」と出す。変わるのは表示だけで、
+# フォルダとブランチの名前は <フォルダ名>-<月日-時分秒> のまま。付けられなくても起動は止めない。
+#
 # 作業場の基点は、ローカルの既定ブランチと origin のどちらが他方を含むかで選ぶ（下の「作業場の
 # 基点」）。下位フォルダが作業場に入らないときは、作業場を作らずに（作った後なら消して）理由を出す。
 #
@@ -271,11 +274,15 @@ print(next((w["worktreeId"] for w in rows if w.get("botHome") and w.get("bot") =
 ' 2>/dev/null)"
     [[ -z "$home" ]] || parent=(--parent-worktree "$home")
   fi
-  orca_json worktree create --repo "path:$root" --name "$name" "${parent[@]}" --activate "$@" \
+  local made
+  made="$(orca_json worktree create --repo "path:$root" --name "$name" "${parent[@]}" --activate "$@" \
     | python3 -c "$PY_PATH"'
 import json
 print(json.load(sys.stdin)["result"]["worktree"]["path"])
-'
+')" || return 1
+  [[ -z "${PJ_ORCA_LABEL:-}" ]] \
+    || "$ORCA" worktree set --worktree "path:$made" --display-name "$PJ_ORCA_LABEL · $(basename "$relpath")" --json >/dev/null 2>&1 || true
+  printf '%s\n' "$made"
 }
 
 run_in() {  # <worktree> <command> [端末の題名]
