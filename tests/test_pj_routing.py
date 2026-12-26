@@ -130,6 +130,11 @@ class Routing(unittest.TestCase):
             self.assertEqual(len(self.calls('worktree create')),n)
             cmd = self.calls('terminal create')[-1][1]
             program = 'agy -i' if a == 'agy' else a
+            trusted = self.base / '.gemini/antigravity-cli/settings.json'
+            self.assertEqual(trusted.exists(), a == 'agy')
+            if a == 'agy' and not WIN:
+                line, = json.loads(trusted.read_text())['trustedWorkspaces']
+                self.assertIn('cd ' + line + ' && ', self.script_text(cmd))
             if WIN:
                 self.assertIn(program+' $p',self.script_text(cmd))
             else:
