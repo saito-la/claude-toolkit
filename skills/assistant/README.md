@@ -130,7 +130,7 @@ node ~/.claude/skills/assistant/scripts/auth-google.mjs .google-work.json docume
 - `gmail`（既定 なし）：Gmail。`account`（リンクの authuser に入れるアドレス）、`credential`、`sentExcludeSubjects`（送信済みから除く自動通知の件名の並び）。無ければ inbox・送信済み・返事待ちの返事を見ない
 - `ledgers.roots`（既定 `["."]`）：台帳を探す場所。`~/Projects` からの相対で、`"."` は全体
 - `ledgers.exclude`（既定 空）：`roots` の下でも読まない場所。`~/Projects` からの相対。使い手の仕事でない台帳（環境整備の積み残しなど）を外す
-- `decisions.log`（既定 無し）：一覧を見る画面が書く判断の記録（jsonl）。あれば、画面で「済んだ」「担当ではない」とした行を朝の処理が台帳に反映する（`docs/design.md`「画面の判断を台帳へ」）
+- `decisions.log`（既定 無し）：一覧を見る画面が書く判断の記録（jsonl）。あれば、画面で「済んだ」「不要」とした行を朝の処理が台帳に反映する（`docs/design.md`「画面の判断を台帳へ」）
 - `features`（既定 すべて false）：使い手によって使わない機能
   - `appleNotes`：Apple Notes の捕捉用のノートの取り込み（Mac のみ）
   - `done`：やったことの記録（`doc-done.mjs`）

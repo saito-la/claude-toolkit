@@ -23,7 +23,7 @@
  * 項目が求める送信が済んだ証拠にはならない。送るべき項目に「下書き」だけが付いていれば、まだ送っていない。
  * 結果は data/evidence.json にも書く。
  *
- * 設定の decisions.log があれば、使い手が画面で「済んだ」「担当ではない」とした台帳の行を最初に出す
+ * 設定の decisions.log があれば、使い手が画面で「済んだ」「不要」とした台帳の行と、最近「不要」とした行動を最初に出す
  * （扱いは ../docs/design.md「画面の判断を台帳へ」）。
  */
 import { readFileSync, writeFileSync, existsSync, statSync } from 'fs';
@@ -34,7 +34,7 @@ import { instance } from './lib/instance.mjs';
 import { viewFile, viewName } from './lib/today-actions.mjs';
 import { accessToken as tokenOf } from './lib/google.mjs';
 import { header, myAddresses, kindOf } from './lib/gmail-kind.mjs';
-import { verdicts } from './lib/decisions.mjs';
+import { unneeded, verdicts } from './lib/decisions.mjs';
 import { decisionLog } from './lib/decision-log.mjs';
 
 const INST = instance();
@@ -49,12 +49,16 @@ if (INST.cfg.decisions.log) {
     return ledgers.get(path);
   };
   try {
-    const found = verdicts(decisionLog(INST), rowsOf);
+    const records = decisionLog(INST);
+    const found = verdicts(records, rowsOf);
     console.log(`画面の判断で、台帳に未反映の行 ${found.length} 件`);
     for (const v of found) {
       const at = new Date(v.time).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-      console.log(`［${v.op === 'done' ? '済んだ' : '担当ではない'}］${at} 「${v.action}」${v.title === v.action ? '' : `（${v.title}）`}\n  ${v.path}:${v.line} ${v.row}`);
+      console.log(`［${v.op === 'done' ? '済んだ' : '不要'}］${at} 「${v.action}」${v.title === v.action ? '' : `（${v.title}）`}\n  ${v.path}:${v.line} ${v.row}`);
     }
+    const since = new Date(Date.now() - 60 * 86400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' });
+    const dropped = unneeded(records, since).slice(0, 30);
+    if (dropped.length) console.log(`直近60日に使い手が不要とした行動（同じ種類のものを立てない）\n${dropped.map((r) => `- ${r.day} ${r.action}`).join('\n')}`);
     console.log('');
   } catch (e) { console.log(`⚠ 画面の判断の記録を読めない（${e.message}）。台帳への反映は次の回に回す\n`); }
 }

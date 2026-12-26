@@ -125,24 +125,32 @@ export function board(source, visible, input = {}, rows = {}) {
   return { day, items, deadlines, summary: visible.match(/^持ち時間 .+$/m)?.[0], edition: hash([source, items, deadlines]) };
 }
 
-// 一覧から外す操作。done（済んだ）と other（本人の担当ではない）は朝の処理が台帳にも反映する。hide は画面から外すだけの古い記録
-const OFF = ['done','other','hide','later'];
-const VERDICT = ['done','other'];
-
-// 画面で done・other とした行動のうち、台帳の行が今も未処理のもの。rowsOf(path) は台帳の行の並びを返す。
-// 台帳を閉じるか直すと本文が変わって鍵が合わなくなるので、反映済みの控えは要らない。
-export function verdicts(records, rowsOf) {
+// 一覧から外す操作。done（済んだ）と drop（不要）は朝の処理が台帳にも反映する。other（担当ではない）は drop と同じに扱う
+// 古い記録で、hide は画面から外すだけの古い記録
+const OFF = ['done','drop','other','hide','later'];
+const VERDICT = { done: 'done', drop: 'drop', other: 'drop' };
+const lasting = records => {
   const undone = new Set(records.filter(r => r.op === 'undo').map(r => r.target));
   const last = new Map();
   for (const r of records) if (!undone.has(r.key) && [...OFF,'top'].includes(r.op)) last.set(r.id, r);
+  return [...last.values()];
+};
+
+// 使い手が不要とした行動（新しい順）。同じ種類の行動を立て直さないための材料
+export const unneeded = (records, since) => lasting(records)
+  .filter(r => VERDICT[r.op] === 'drop' && r.action && r.day >= since).sort((a, b) => b.time.localeCompare(a.time));
+
+// 画面で done・drop とした行動のうち、台帳の行が今も未処理のもの。rowsOf(path) は台帳の行の並びを返す。
+// 台帳を閉じるか直すと本文が変わって鍵が合わなくなるので、反映済みの控えは要らない。
+export function verdicts(records, rowsOf) {
   const out = [];
-  for (const r of last.values()) {
-    if (!VERDICT.includes(r.op)) continue;
+  for (const r of lasting(records)) {
+    if (!VERDICT[r.op]) continue;
     for (const key of r.keys || []) {
       const path = key.match(/^ledger:(.+):[0-9a-f]{64}$/)?.[1];
       if (!path) continue;
       const at = rowsOf(path).findIndex(row => /^\s*- \[[ !]\]\s/.test(row) && ledgerKey(path, row) === key);
-      if (at >= 0) out.push({ op: r.op, time: r.time, action: r.action, title: r.title, path, line: at + 1, row: rowsOf(path)[at].trim() });
+      if (at >= 0) out.push({ op: VERDICT[r.op], time: r.time, action: r.action, title: r.title, path, line: at + 1, row: rowsOf(path)[at].trim() });
     }
   }
   return out;
@@ -231,7 +239,7 @@ export function project(data, records, day, open) {
       // 今日片付いた用件は、結果を読めるように残す。やることには数えない
       if (errand && last.day === day) { items.push({ ...item, now: false, initial: false, errand: { ...errand, state: 'done' } }); continue; }
       if (errand) continue;
-      if ((near || item.urgent) && !VERDICT.includes(last.op)) warnings.push(item);
+      if ((near || item.urgent) && !VERDICT[last.op]) warnings.push(item);
       continue;
     }
     const ask = history.length >= 3 && history.slice(-3).every(r => r.op === 'later');
@@ -250,7 +258,7 @@ export function project(data, records, day, open) {
   items.sort((a, b) => (a.pin || Infinity) === (b.pin || Infinity) ? 0 : (a.pin || Infinity) - (b.pin || Infinity));
   // 前日までの done・other は台帳に反映済みのことがあるので、取り消せるのは当日だけ
   // 止まった用件は何も変えていないので飛ばす。処理中の用件が直前なら、その前の操作を取り消さないよう undo を出さない
-  const last = active.findLast(r => (r.day === day || !['top','errand',...VERDICT].includes(r.op)) && asked.get(r.key)?.state !== 'stuck');
+  const last = active.findLast(r => (r.day === day || !['top','errand',...Object.keys(VERDICT)].includes(r.op)) && asked.get(r.key)?.state !== 'stuck');
   // 結果は裏で付くので版に含めない。含めると、本人の操作が古い版として断られる
   const own = records.filter(r => r.op !== 'errand-end');
   return { ...data, items, warnings, undo: asked.get(last?.key)?.state === 'running' ? undefined : last?.key,
