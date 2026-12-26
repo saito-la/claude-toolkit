@@ -141,6 +141,16 @@ class Routing(unittest.TestCase):
             self.assertEqual(p.returncode,0,p.stderr)
             self.assertEqual(len(self.calls('worktree create')),n)
 
+    def test_workspace_goes_under_named_bot(self):
+        orca = self.base / 'bin' / ('orca.py' if WIN else 'orca')
+        orca.write_text(orca.read_text(encoding='utf-8').replace("dict(worktrees=[dict(path=cwd,agents=[a])] if active else [])",
+            "dict(worktrees=[dict(path=cwd,worktreeId='folder:f1',bot='HELPER',botHome=True)])"),encoding='utf-8')
+        for name, query, want in [('HELPER','a',['--parent-worktree','folder:f1']), ('OTHER','b',['--no-parent']), ('','c',['--no-parent'])]:
+            self.invoke('claude',query=QUERY.format('claude')+query,PJ_ORCA_PARENT=name)
+            args = self.calls('worktree create')[-1][1]
+            self.assertIn(' '.join(want),' '.join(args))
+            self.assertEqual(len([x for x in args if 'parent' in x]),1)
+
     def script_text(self, args):
         line = args[args.index('--command')+1]
         if WIN:
