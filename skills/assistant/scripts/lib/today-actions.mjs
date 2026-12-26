@@ -19,11 +19,11 @@ export const minutesOf = (t) => {
 };
 
 // 作業稿と同じ日の収集結果だけで、点検時にも同じ表示を復元する。
-export function displayOf(inst, source) {
+export function displayOf(inst, source, minutes) {
   if (!inst.cfg.features.fitToday) return actionsOf(source);
   const input = JSON.parse(readFileSync(inst.file('data', 'candidates.json'), 'utf8'));
   if (!input) throw new Error('持ち時間の収集結果が必要');
-  return actionsOf(source, input);
+  return actionsOf(source, minutes == null ? input : { ...input, capacity: { freeMinutes: minutes } });
 }
 
 function duration(n) {
@@ -141,10 +141,14 @@ export function actionsOf(text, input = null) {
   return out.join('\n') + '\n';
 }
 
-// 再点検・締切登録で別の日や編集中の作業稿を使わない。
+// 再点検・締切登録で別の日や編集中の作業稿を使わない。持ち時間は、その後に別のセッションが集め直すと時刻の分だけ減るので、
+// 今の収集結果ではなく、点検を通った一覧に書いた値で照合する。
 export function checkedSource(inst) {
   const text = readFileSync(sourceFile(inst), 'utf8');
-  if (inst.cfg.features.actionsOnly && displayOf(inst, text) !== readFileSync(viewFile(inst), 'utf8'))
+  const view = inst.cfg.features.actionsOnly ? readFileSync(viewFile(inst), 'utf8') : '';
+  const [, h, m] = view.match(/^持ち時間 (?:(\d+)時間)?(?:(\d+)分)? ／ /m) || [];
+  const minutes = h || m ? Number(h || 0) * 60 + Number(m || 0) : null;
+  if (inst.cfg.features.actionsOnly && displayOf(inst, text, minutes) !== view)
     throw new Error('作業稿と' + viewName(inst) + 'が一致しない。差分を確認してcheck-today.mjs --renderをやり直す');
   return text;
 }

@@ -172,6 +172,13 @@ class Today(unittest.TestCase):
         self.assertIn('   - 選択肢', rest)
         self.assertNotIn('見本', primary)
         self.assertNotIn('掲載判定', rest)
+        # 一覧を確定した後に材料を集め直して持ち時間が減っても、一覧は使える。作業稿を変えれば使えない
+        for value in (3, 119):
+            self.write('data/candidates.json', dict(today='2032-03-01', capacity=dict(freeMinutes=value, dayMinutes=120, assignableMinutes=value)))
+            self.invoke()
+        self.write('data/today-source.md', draft.replace('案を選ぶ', '案を2つ選ぶ'))
+        self.invoke(code=1)
+        self.write('data/today-source.md', draft)
         self.assertEqual(result, show(24, '2032-03-02', 1))
         self.assertEqual(result, show(None, code=1))
         self.assertIn('22分超過', show(0))
