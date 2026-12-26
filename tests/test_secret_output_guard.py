@@ -105,6 +105,18 @@ class SecretOutputTest(unittest.TestCase):
             with log.open("a") as fh:
                 fh.write(row)
 
+    def test_sweep_after_newline(self):
+        # 鍵のファイルに無く、形だけで見つける鍵が、改行の直後にある記録
+        home = self.home()
+        log = home / "log.jsonl"
+        for key in ("a1B2" * 13 + "JQQJ99" + "c3D4" * 6, "sk-" + "a1B2" * 10, "hcw_" + "a1B2" * 6):
+            for before in ("x\n", "x\t", "x ", "x\\n", ""):
+                log.write_text(json.dumps({"out": before + key + "\ny"}) + "\n")
+                self.hook(home, hook_event_name="Stop", transcript_path=str(log))
+                self.assertEqual(json.loads(log.read_text())["out"], before + "*" * len(key) + "\ny")
+                for memo in Path(tempfile.gettempdir()).glob("secret-sweep-logjsonl"):
+                    memo.unlink()
+
     def test_show(self):
         home = self.home()
         p = subprocess.run([sys.executable, str(SCRIPT), "--show", str(home / ".config/example/a.env")], capture_output=True,
