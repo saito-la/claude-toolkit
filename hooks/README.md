@@ -30,7 +30,12 @@ Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。
 
 ## 認証情報の出力検査
 
-[`secret-output-guard.py`](secret-output-guard.py)をClaude Codeの`PreToolUse`で`Bash`に登録する。Codex・agyは共通の入口が宣言を読む。環境や鍵を表示する代表的なコマンドを実行前に拒否する。入力を通知に転記しない。既存スクリプトの内部やフックを通らない操作は検査できないため、[診断の手順](../conventions/secret-handling.md#稼働確認と診断)を使う。
+[`secret-output-guard.py`](secret-output-guard.py)を、Claude Codeの`PreToolUse`（`Bash`）・`PostToolUse`と`PostToolUseFailure`（`Bash|Read|Grep`）・`Stop`に登録する。Codex・agyは共通の入口が宣言を読む。何をどの段で防ぐかはスクリプトの冒頭にある。
+
+- 実行前だけでは足りない。止めるコマンドを名前で列挙しても、書き方が少し違えば通る（2026-12-26、設定フォルダのファイルをまとめて`cat`し、後ろの`grep`で伏せたつもりの鍵が記録に残った）。そこで実行後に、この端末にある鍵の値そのものと照合して伏せる
+- 出力の差し替え（`updatedToolOutput`）はClaude Codeだけで効く。Codex・agyに効くのは実行前と応答の終わりの2段
+- 伏せられないもの：この端末に無く、形からも分からない鍵（ほかの端末の独自の鍵）、画像の中の鍵、利用者が打った文の鍵（応答の終わりには消える）。[診断の手順](../conventions/secret-handling.md#稼働確認と診断)は引き続き守る
+- 設定ファイルの中身を見るときは`--show <ファイル>`を使う
 
 ## Google Chat への完了通知
 
