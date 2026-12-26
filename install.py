@@ -38,8 +38,6 @@
   settings.json の statusLine     → 未設定なら追記／本スクリプトが書いた値なら更新
   agy の settings.json の statusLine
                                  → agy が入っている端末だけ。未設定なら追記／本スクリプトが書いた値なら更新
-  agy の settings.json の trustedWorkspaces
-                                 → agy が入っている端末だけ。いまある作業場を足す（skills/pj/scripts/pj-agy-trust.py）
   Codex の config.toml の status line
                                  → Codex が入っている端末だけ。[features]・[tui] のキーと [mcp_servers.statusline]
   settings.json の Stop・UserPromptSubmit
@@ -722,24 +720,6 @@ def ensure_agy_statusline(dry: bool, quiet: bool):
     log("✅ agy の status line を設定しました", quiet)
 
 
-def ensure_agy_trust(root: Path, dry: bool, quiet: bool):
-    """いまある作業場を agy の信頼に足す（agy が入っている端末だけ）。範囲と理由は pj-agy-trust.py の冒頭。"""
-    script = root / "skills" / "pj" / "scripts" / "pj-agy-trust.py"
-    if not shutil.which("agy") or not script.exists():
-        return
-    r = subprocess.run([sys.executable, str(script), "--all"] + (["--dry-run"] if dry else []),
-                       capture_output=True, encoding="utf-8", errors="replace",
-                       env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-    n = len(r.stdout.splitlines())
-    if r.returncode:
-        log(f"⚠️  {r.stderr.strip()}", quiet)
-    elif not n:
-        log("ℹ️  agy の信頼するフォルダは最新です", quiet)
-    else:
-        log(f"（dry-run）agy の信頼するフォルダに {n} 件を足します" if dry
-            else f"✅ agy の信頼するフォルダに {n} 件を足しました", quiet)
-
-
 AGY_HOOK_NAME = "claude-toolkit"
 AGY_HOOK_EVENTS = ("SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop")
 
@@ -1297,7 +1277,6 @@ def main() -> int:
     if has_sl:
         ensure_agy_statusline(a.dry_run, a.quiet)
         ensure_codex_statusline(a.dry_run, a.quiet)
-    ensure_agy_trust(root, a.dry_run, a.quiet)
     ensure_agy_hooks(a.dry_run, a.quiet)
     if not a.no_settings:
         ensure_notify_hooks(a.dry_run, a.quiet)

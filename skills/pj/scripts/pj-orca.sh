@@ -275,11 +275,7 @@ run_in() {  # <worktree> <command> [端末の題名]
     || { echo "pj-orca.sh: 端末の起動に失敗した（作業場は残っている: $1）" >&2; return 1; }
 }
 
-# agy は初めて開くフォルダで「信頼するか」を尋ねて止まる。開く前に足す。失敗しても agy が尋ねるだけなので止めない
-trust_agy() { [[ "$agent" != agy ]] || python3 "$SCRIPT_DIR/pj-agy-trust.py" "$1" >/dev/null || true; }
-
 resume_in() {
-  trust_agy "${1:-$wt}"
   local cmd=("$agent")
   case "$agent" in
     claude) cmd+=(--resume "$resume") ;;
@@ -403,8 +399,10 @@ if [[ -n "$request" ]]; then
 fi
 
 # 専用アカウントの案件は、Orca の agent 起動（選択に従う）ではなく端末の起動に CLAUDE_CONFIG_DIR を付ける
-if [[ -z "$sub" && -z "$claude_env$agent_home" && "$agent" != agy && ( -z "$effort" || -n "$model" ) ]] && (( ! PJ_WIN )); then
-  args=(--agent "$agent" --surface terminal)
+if [[ -z "$sub" && -z "$claude_env$agent_home" && ( -z "$effort" || -n "$model" ) ]] && (( ! PJ_WIN )); then
+  # Orca での agy の名前は antigravity。この起動なら Orca が作業場を agy の信頼に足し、作業場を消すと外す。
+  # 下位フォルダ・再開・Windows は端末の起動なので、agy が初回だけ信頼の確認を出す（信頼は完全一致で、最上位の分は効かない）
+  args=(--agent "${agent/#agy/antigravity}" --surface terminal)
   [[ -n "$model" ]] && args+=(--model "$model")
   [[ -n "$effort" ]] && args+=(--effort "$effort")
   [[ -n "$prompt_file" ]] && args+=(--prompt "$(cat "$prompt_file")")
@@ -420,7 +418,6 @@ else
     [[ -n "$model" ]] && agent_args+=(-m "$model")
     [[ -n "$effort" ]] && agent_args+=(-c "model_reasoning_effort=$effort")
   fi
-  trust_agy "$wt${sub:+/$sub}"
   run_in "$wt" "$(launch_line "$(pj_posix "$wt")${sub:+/$sub}" "$agent" ${agent_args[@]+"${agent_args[@]}"})" "$agent" || exit 1
 fi
 done_msg "→ $relpath を Orca の作業場 $name で起動しました${model:+（$agent $model${effort:+/$effort}）}$base_note"

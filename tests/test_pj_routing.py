@@ -130,11 +130,6 @@ class Routing(unittest.TestCase):
             self.assertEqual(len(self.calls('worktree create')),n)
             cmd = self.calls('terminal create')[-1][1]
             program = 'agy -i' if a == 'agy' else a
-            trusted = self.base / '.gemini/antigravity-cli/settings.json'
-            self.assertEqual(trusted.exists(), a == 'agy')
-            if a == 'agy' and not WIN:
-                line, = json.loads(trusted.read_text())['trustedWorkspaces']
-                self.assertIn('cd ' + line + ' && ', self.script_text(cmd))
             if WIN:
                 self.assertIn(program+' $p',self.script_text(cmd))
             else:
@@ -167,6 +162,19 @@ class Routing(unittest.TestCase):
         p = subprocess.run([BASH, self.pj/'pj-orca.sh', 'demo/Books'], env=self.env, capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertNotIn('--model', self.script_text(self.calls('terminal create')[-1][1]))
+
+    @unittest.skipIf(WIN, 'Windowsは最上位でも端末で起動する')
+    def test_root_uses_orca_agent_launch(self):
+        for a in AGENTS:
+            prompt = self.base / 'request.txt'
+            prompt.write_text(TASK, encoding='utf-8')
+            p = subprocess.run([BASH, self.pj/'pj-orca.sh', 'demo', '--agent', a, '--prompt-file', prompt],
+                               env=dict(self.env, PROVIDER=a), capture_output=True, encoding='utf-8')
+            self.assertEqual(p.returncode, 0, p.stderr)
+            args = self.calls('worktree create')[-1][1]
+            self.assertEqual(args[args.index('--agent')+1], 'antigravity' if a == 'agy' else a)
+            self.assertIn(TASK, args[args.index('--prompt')+1])
+        self.assertEqual(self.calls('terminal create'), [])
 
     def test_resume(self):
         self.cwd = str(self.base / 'orca/workspaces/demo/closed/Books')
