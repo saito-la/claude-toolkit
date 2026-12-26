@@ -70,7 +70,8 @@ SHAPE = (
     r"""|GOCSPX-[\w-]{20,}|xox[abprs]-[\w-]{20,}|AKIA[0-9A-Z]{16}|\b1//0[\w-]{40,}|\bhc[wr]_[A-Za-z0-9]{20,}"""
     r"""|\b[A-Za-z0-9]{40,60}JQQJ99[A-Za-z0-9]{20,}|(?<=[?&]token=)[\w%.-]{20,}|(?<=[?&]key=)[\w%.-]{20,}""")
 SHAPES = re.compile(SHAPE + r"""|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)""")
-RAW = re.compile(SHAPE.encode())
+# 記録（JSONL）の中の改行は \n の2文字なので、語の境目を \b で見ると、改行の直後の鍵を見逃すか、n まで消して行を壊す
+RAW = re.compile(SHAPE.replace(r"\b", r"(?:(?<=\\[nrt])|(?<![\w\\]))").encode())
 STORES = ("~/.config/*", "~/.config/.*", "~/.config/*/*", "~/.config/*/.*", "~/.claude/.credentials.json", "~/.codex/auth.json",
           "~/.netrc", "~/.npmrc", "~/.aws/credentials")
 # ブラウザの置き場は大きく、鍵の形も違う。box は AI に読ませない決まりの端末があるので、ここでも開かない
