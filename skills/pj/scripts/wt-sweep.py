@@ -4,7 +4,10 @@
     python3 wt-sweep.py [--exclude <作業場のパス>] [--dry-run]
     python3 wt-sweep.py --only <作業場のパス> [--wait <秒>]    # Stop フック（hooks/pj-ended-sweep.py）から
 
-対象は、終了の手順の wt-finish.sh が印（その worktree の git-dir の中の `pj-ended`）を付けた作業場だけ。
+閉じ方の決まりは2つ（2026-12-28）。人の指示で開いた会話の作業場は、人が終了を宣言したときだけ、その処理の終わりに閉じる。
+AI が作業のために `git worktree add` で作った作業場は、用が済めば宣言が無くても消す（ai_made）。
+
+人の会話の作業場は、終了の手順の wt-finish.sh が印（その worktree の git-dir の中の `pj-ended`）を付けたものだけが対象。
 印は「齋藤が終了を宣言し、統合が済み、その後に齋藤の発言が無い」ことを表す。終了の後に齋藤が何か
 打てば、UserPromptSubmit のフック（hooks/pj-ended-reset.py）が印を消すので、続いている会話は対象にならない。
 時間や待機の検出を閉じる合図にはしない（2026-12-08、待機の検出で閉じる片付けが、続いていた会話の作業場まで
@@ -31,6 +34,10 @@
 印が置き直されたら前の失敗は無効になる。この記録があり、変更が作業ツリーでのファイルの削除だけの作業場は、
 ほかの確かめがすべて通れば、消えたファイルを戻してから消し直す。記録が無ければ、利用者が消したものとみて残す。
 --only は間をおいて RETRY_SEC の回数だけやり直す。引数なしの拾い直しは wt-finish.sh を待たせるので1回だけ試す。
+
+AI が作った作業場は、Orca が作った記録（createdAt）が無く、会話も端末も無いことで見分ける。作った AI が消し忘れたときの
+拾い直しで、使っている途中のものを消さないよう、最後の commit・checkout から AI_QUIET_HOURS 時間たち、残すものが無い
+ときだけ印を付けて、同じ手順で消す。残すものがあれば消さず、下の確認待ちに回す。
 
 引数なしの呼び出しは、終了の印が無いまま動きが止まった作業場も見る。終了を宣言せずに離れた作業場には印が付かず、
 誰にも知らされないまま残るため（2026-12-28）。STALE_DAYS 日動きが無ければ、Orca のボードで「確認待ち」・未読にし、
@@ -62,6 +69,7 @@ RETRY_SEC = (10, 30, 60)  # 削除に失敗した後、やり直すまでの秒�
 STALE = "pj-stale"  # 動きが止まったので確認待ちにした記録
 STALE_DAYS = float(os.environ.get("PJ_STALE_DAYS", "7"))
 STALE_NOTE = "片付けの確認："  # 自分が書いたコメントの目印。ほかのコメントには触らない
+AI_QUIET_HOURS = float(os.environ.get("PJ_AI_QUIET_HOURS", "24"))
 BUSY = {"working", "blocked", "waiting"}
 HERE = Path(__file__).resolve().parent
 LOG = Path.home() / ".cache" / "pj" / "wt-cleanup.log"
@@ -149,6 +157,22 @@ def report_request(orca, w, gd, stamp, dry_run):
                  "--workspace-status", "in-review", "--unread", "--json"])
     note(path, reason + ("。確認待ちに変更" if rc == 0 else "。状態変更に失敗"))
     return rc == 0
+
+
+def ai_made(w, ws):
+    """AI が git worktree add で作った作業場か。Orca で開いた作業場には必ず作成の時刻がある。"""
+    # 作成の時刻を出さない版の Orca では、どれも人のものとみなす
+    return (any(x.get("createdAt") for x in ws) and not w.get("createdAt") and not w.get("creatorProvenance")
+            and w.get("liveTerminalCount") == 0 and not w.get("agents") and not w.get("isPinned"))
+
+
+def ai_finished(w, gd, fetched):
+    """AI が作った作業場の用が済んだか。しばらく動きが無く、消して失うものが無い。"""
+    try:
+        last = max((gd / "logs" / "HEAD").stat().st_mtime, (w.get("lastActivityAt") or 0) / 1000)
+    except OSError:
+        return False
+    return time.time() - last >= AI_QUIET_HOURS * 3600 and blocker(w["path"], fetched) is None
 
 
 def check_stale(orca, w, gd, fetched, dry_run):
@@ -447,6 +471,13 @@ def main():
             stamp = request(gd)
             if stamp:
                 report_request(orca, w, gd, stamp, a.dry_run)
+            elif not only and gd and ai_made(w, ws) and ai_finished(w, gd, fetched):
+                if a.dry_run:
+                    print(f"閉じる（dry-run）\t{path}\tAI が作った作業場")
+                    continue
+                note(path, "AI が作った作業場で、残すものが無いので消す")
+                (gd / MARK).touch()
+                remove(orca, path, gd, fetched, ())
             elif only:  # 待つ間に人が発言して印が外れた
                 note(path, "終了の印が外れたので残す")
             elif gd:

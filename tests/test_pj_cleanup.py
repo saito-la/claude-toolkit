@@ -314,6 +314,46 @@ class Removal(unittest.TestCase):
         self.assertTrue(all(x[:2] == ["worktree", "set"] for x in calls), calls)  # 閉じる・消す操作は呼ばない
         return calls, out.getvalue()
 
+    def ai(self, *argv, hours=25, **w):
+        """Orca で開いた記録の無い作業場を1回点検し、（作業場が残ったか, rm の回数, 出力）を返す。"""
+        (self.gd / "pj-ended").unlink(missing_ok=True)
+        at = time.time() - hours * 3600
+        os.utime(self.gd / "logs/HEAD", (at, at))
+        (self.root / "plan").write_text("")
+        w = dict(path=str(self.wt), hostId="local", workspaceKind="git", lastActivityAt=int(at * 1000), agents=[],
+                 liveTerminalCount=0) | w
+        other = dict(path=str(self.main), isMainWorktree=False, createdAt=w.pop("other", 1))
+        real, rm = self.sweep.run, []
+
+        def run(args, **kw):
+            if args[0] == "orca":
+                rm.extend([1] if args[1:3] == ["worktree", "rm"] else [])
+                args = [sys.executable, "-X", "utf8", str(self.root / "fake.py"), *args[1:]]
+            return real([BASH, *args[1:]] if args[0] == "bash" else args, **kw)
+
+        with (patch.object(self.sweep, "run", run), patch.object(self.sweep, "find_orca", return_value="orca"),
+              patch.object(self.sweep, "worktrees", return_value=[w, other]), patch.object(self.sweep.time, "sleep"),
+              patch("sys.argv", ["sweep", *argv]), patch("sys.stdout", new_callable=io.StringIO) as out):
+            self.sweep.main()
+        return self.wt.exists(), len(rm), out.getvalue()
+
+    def test_ai_made_is_removed_when_done(self):
+        self.assertEqual(self.ai("--dry-run")[:2], (True, 0))
+        self.assertEqual(self.ai()[:2], (False, 1))
+
+    def test_ai_made_in_use_or_unfinished_is_kept(self):
+        for w in (dict(hours=1), dict(liveTerminalCount=1), dict(agents=[dict(state="done")]), dict(isPinned=True)):
+            with self.subTest(w):
+                self.assertEqual(self.ai(**w)[:2], (True, 0))
+        (self.wt / "new.txt").touch()
+        self.assertEqual(self.ai()[:2], (True, 0))
+        self.assertFalse((self.gd / "pj-ended").exists())
+
+    def test_opened_by_person_is_never_treated_as_ai_made(self):
+        for w in (dict(createdAt=1), dict(creatorProvenance=dict(kind="host")), dict(other=None)):
+            with self.subTest(w):
+                self.assertEqual(self.ai(hours=9999, **w)[:2], (True, 0))
+
     def test_stale_is_flagged_once_and_never_closed(self):
         calls, out = self.stale("--dry-run")
         self.assertEqual(calls, [])
