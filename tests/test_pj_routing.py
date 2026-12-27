@@ -33,7 +33,7 @@ if '--help' in args:
     print('SESSION_ID' if os.environ.get('UNSUPPORTED') else '--resume SESSION_ID --cd --conversation --prompt-interactive')
     sys.exit()
 if Path(sys.argv[0]).stem != 'orca':
-    print(json.dumps([dict(sessionId='aaaa')] if active else []))
+    print(json.dumps([dict(sessionId='aaaa', cwd=os.environ.get('LIVE_CWD'))] if active else []))
     sys.exit()
 a = dict(agentType=name, address='term_test', state=os.environ.get('STATE', 'working'), hasLivePty=True)
 t = dict(handle='term_test', agentIdentity=name, connected=True, writable=True, worktreePath=cwd)
@@ -321,6 +321,27 @@ class Routing(unittest.TestCase):
         self.invoke('codex',LIVE='yes',success=False)
         self.assertFalse(self.calls('orchestration send'))
         self.assertFalse(self.calls('worktree create'))
+
+    def test_agy_several_workspaces(self):
+        # 作業場所が1つに決まらない会話が履歴にあっても、ほかの会話の続きも新規も止めない
+        self.cwd = str(self.base / 'orca/workspaces/demo/closed/Books')
+        self.seed()
+        with closing(sqlite3.connect(self.base / '.gemini/antigravity-cli/conversation_summaries.db')) as c, c:
+            for sid, dirs in (('eeee', [self.root, self.base / 'Projects/desk']), ('ffff', [])):
+                c.execute("insert into conversation_summaries values(?,datetime('now'),?,'',?,0,'')",
+                          (sid, json.dumps([d.as_uri() for d in dirs]), TASK))
+        self.assertIn('再開 demo/Books agy cccc', self.invoke('agy', '--dry-run'))
+        self.assertIn('新規', self.invoke('agy', '--dry-run', query=QUERY.format('agy').replace(TASK, '備品の棚卸表を作成')))
+
+    def test_live_in_reopened_workspace(self):
+        # 別の作業場で開き直した会話は、記録の最初のcwdと違う場所で動く。履歴と対応するので、別件は止めない
+        self.cwd = str(self.base / 'orca/workspaces/demo/closed/Books')
+        self.seed()
+        other = QUERY.format('claude').replace(TASK, '備品の棚卸表を作成')
+        self.invoke('claude', '--dry-run', query=other, LIVE='yes', success=False)
+        here = dict(LIVE='yes', LIVE_CWD=str(self.root / 'Books'))
+        self.assertIn('新規', self.invoke('claude', '--dry-run', query=other, **here))
+        self.assertIn('再利用', self.invoke('claude', '--dry-run', **here))
 
     def test_failure(self):
         self.seed()

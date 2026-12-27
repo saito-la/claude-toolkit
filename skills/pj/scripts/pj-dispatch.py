@@ -74,6 +74,18 @@ def claude_homes():
     return sorted({root.resolve() for root in roots if root.is_dir()})
 
 
+def claude_live():
+    """動いているClaudeの会話のIDと、いまの作業フォルダ（分からなければ空）。別の作業場で開き直した会話は、
+    記録の最初のcwdと違う場所にいる。"""
+    live = {}
+    for home in claude_homes():
+        proc = subprocess.run([shutil.which('claude'), 'agents', '--json'], capture_output=True,
+                              encoding='utf-8', check=True, timeout=20,
+                              env=dict(os.environ, CLAUDE_CONFIG_DIR=str(home)))
+        live.update((x['sessionId'], norm(x.get('cwd') or '')) for x in json.loads(proc.stdout) if x.get('sessionId'))
+    return live
+
+
 def ts(s):
     return datetime.fromisoformat(s.replace('Z', '+00:00'))
 
@@ -415,7 +427,10 @@ def history(agent, days):
                 if stamp < cutoff:
                     continue
                 uris = json.loads(cwd) if cwd.startswith('[') else [cwd]
-                if len(uris) != 1 or not (uris[0].startswith('file://') or os.path.isabs(uris[0])):
+                if len(uris) != 1:
+                    # 作業場所が複数か無い会話は、どの案件の続きか決められない。候補から外し、ほかの依頼は止めない。
+                    continue
+                if not (uris[0].startswith('file://') or os.path.isabs(uris[0])):
                     sys.exit('agyの作業場所を特定できないため停止')
                 cwd = unquote(urlparse(uris[0]).path) if uris[0].startswith('file://') else uris[0]
             yield sid, stamp, cwd, title, msg
@@ -470,12 +485,7 @@ def destination(row, dirs, active, agent):
     cwd = dirs[sid]
     hits = [(root, h, a) for root, h, a in active if cwd == root or cwd.startswith(root + '/')]
     if agent == 'claude':
-        running = set()
-        for home in claude_homes():
-            proc = subprocess.run([shutil.which('claude'), 'agents', '--json'], capture_output=True,
-                                  encoding='utf-8', check=True, timeout=20,
-                                  env=dict(os.environ, CLAUDE_CONFIG_DIR=str(home)))
-            running.update(x.get('sessionId') for x in json.loads(proc.stdout))
+        running = claude_live()
         if sid in running and not hits:
             sys.exit('ClaudeがOrca外で稼働中。追加起動しない')
     if not hits:
@@ -550,6 +560,8 @@ def dispatch(args, query, rel, agent, text, reserve, policy):
                 pick = mine[0]
             elif mine or CONT_RE.search(query):
                 sys.exit('続きの会話を特定できないため停止')
+        # 開き直した会話は、いまいる作業場でも履歴と対応させる。履歴に無い会話は足さず、下で止める。
+        places = {k: v for k, v in claude_live().items() if v and k in dirs} if agent == 'claude' and active else {}
         if not pick:
             for root, handle, info in active:
                 prompt = info.get('prompt') or ''
@@ -559,9 +571,9 @@ def dispatch(args, query, rel, agent, text, reserve, policy):
                     print('受付済み', rel, agent, handle)
                     return
                 if (short(root) == rel or rel.startswith(short(root) + '/')) and not any(
-                        d == root or d.startswith(root + '/') for d in dirs.values()):
+                        d == root or d.startswith(root + '/') for d in (*dirs.values(), *places.values())):
                     sys.exit('稼働中の作業場に対応する履歴が未確定のため停止')
-    handle = destination(pick, dirs, active, agent) if pick else None
+    handle = destination(pick, {**dirs, **places}, active, agent) if pick else None
     sid = pick[0] if pick else None
     options = () if sid else policy.launch_options(args, rel, agent, query)
     print('再利用' if handle else '再開' if sid else '新規', rel, agent, handle or sid or '',
