@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -234,6 +235,7 @@ class Removal(unittest.TestCase):
         self.sweep.WS_ROOT = self.root / "orca/workspaces"
         self.sweep.LOG = self.root / "cleanup.log"
         self.gd = self.sweep.git_dir(self.wt)
+        self.last = int(time.time() * 1000)
         (self.gd / "pj-ended").touch()
 
     def git(self, *args):
@@ -289,6 +291,58 @@ class Removal(unittest.TestCase):
         _, n, _ = self.go("", only=False)
         self.assertEqual(n, 1)
         self.assertFalse(self.wt.exists())
+
+    def stale(self, *argv, days=8, **w):
+        """印の無い作業場を1回点検し、（Orca への変更, 出力）を返す。"""
+        (self.gd / "pj-ended").unlink(missing_ok=True)
+        last = self.last - days * 86_400_000
+        w = dict(path=str(self.wt), hostId="local", workspaceKind="git", workspaceStatus="in-progress",
+                 lastActivityAt=last) | w
+        real, calls = self.sweep.run, []
+
+        def run(args, **kw):
+            if args[0] == "orca":
+                calls.append(args[1:])
+                return 0, ""
+            return real([BASH, *args[1:]] if args[0] == "bash" else args, **kw)
+
+        with (patch.object(self.sweep, "run", run), patch.object(self.sweep, "find_orca", return_value="orca"),
+              patch.object(self.sweep, "worktrees", return_value=[w]), patch("sys.argv", ["sweep", *argv]),
+              patch("sys.stdout", new_callable=io.StringIO) as out):
+            self.sweep.main()
+        self.assertTrue(self.wt.exists())
+        self.assertTrue(all(x[:2] == ["worktree", "set"] for x in calls), calls)  # 閉じる・消す操作は呼ばない
+        return calls, out.getvalue()
+
+    def test_stale_is_flagged_once_and_never_closed(self):
+        calls, out = self.stale("--dry-run")
+        self.assertEqual(calls, [])
+        self.assertIn("放置", out)
+        calls, _ = self.stale()
+        self.assertEqual(len(calls), 1)
+        self.assertIn("in-review", calls[0])
+        self.assertIn("--unread", calls[0])
+        self.assertIn("残すものは無い", calls[0][calls[0].index("--comment") + 1])
+        self.assertEqual(self.stale(workspaceStatus="in-review")[0], [])
+        self.assertIn("放置", self.stale("--dry-run", workspaceStatus="in-review")[1])
+
+    def test_stale_reports_what_remains(self):
+        (self.wt / "new.txt").touch()
+        self.assertIn("未コミットの変更がある", self.stale()[1])
+
+    def test_stale_is_cleared_when_work_resumes(self):
+        self.stale()
+        calls, _ = self.stale(days=0, workspaceStatus="in-review", comment=self.sweep.STALE_NOTE + "x")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("in-progress", calls[0])
+        self.assertEqual(calls[0][calls[0].index("--comment") + 1], "")
+        self.assertFalse((self.gd / "pj-stale").exists())
+
+    def test_stale_leaves_others_alone(self):
+        for w in (dict(days=6), dict(isPinned=True), dict(agents=[dict(state="working")]), dict(lastActivityAt=0)):
+            with self.subTest(w):
+                self.assertEqual(self.stale(**w), ([], ""))
+        self.assertNotIn("--comment", self.stale(comment="自分で書いたメモ")[0][0])
 
     def test_gives_up_after_retries(self):
         _, n, _ = self.go("refuse " * 9)

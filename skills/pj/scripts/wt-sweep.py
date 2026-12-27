@@ -31,6 +31,13 @@
 印が置き直されたら前の失敗は無効になる。この記録があり、変更が作業ツリーでのファイルの削除だけの作業場は、
 ほかの確かめがすべて通れば、消えたファイルを戻してから消し直す。記録が無ければ、利用者が消したものとみて残す。
 --only は間をおいて RETRY_SEC の回数だけやり直す。引数なしの拾い直しは wt-finish.sh を待たせるので1回だけ試す。
+
+引数なしの呼び出しは、終了の印が無いまま動きが止まった作業場も見る。終了を宣言せずに離れた作業場には印が付かず、
+誰にも知らされないまま残るため（2026-12-28）。STALE_DAYS 日動きが無ければ、Orca のボードで「確認待ち」・未読にし、
+理由をコメントに書く。閉じも消しもせず、続けるか終えるかは人が決める。同じ止まり方に付けるのは1回だけで（git-dir の
+`pj-stale` に、そのときの最後の動きの時刻を残す）、動きが戻れば、次の回で「進行中」に戻してコメントを消す。
+ピン留めした作業場は、残すと決めたものとみて付けない。
+
 記録は ~/.cache/pj/wt-cleanup.log。何もせずに終わるときも、その理由（Orca が見つからない・一覧が読めない）を
 1行残す（2026-12-13、Windows で一覧の読み取りが黙って失敗し、印のある作業場が残り続けた）。
 
@@ -52,6 +59,9 @@ GRACE_MIN = float(os.environ.get("PJ_SWEEP_GRACE_MIN", "10"))  # 試すときだ
 MARK = "pj-ended"
 FAILED = "pj-remove-failed"  # 削除に失敗した記録
 RETRY_SEC = (10, 30, 60)  # 削除に失敗した後、やり直すまでの秒数
+STALE = "pj-stale"  # 動きが止まったので確認待ちにした記録
+STALE_DAYS = float(os.environ.get("PJ_STALE_DAYS", "7"))
+STALE_NOTE = "片付けの確認："  # 自分が書いたコメントの目印。ほかのコメントには触らない
 BUSY = {"working", "blocked", "waiting"}
 HERE = Path(__file__).resolve().parent
 LOG = Path.home() / ".cache" / "pj" / "wt-cleanup.log"
@@ -139,6 +149,42 @@ def report_request(orca, w, gd, stamp, dry_run):
                  "--workspace-status", "in-review", "--unread", "--json"])
     note(path, reason + ("。確認待ちに変更" if rc == 0 else "。状態変更に失敗"))
     return rc == 0
+
+
+def check_stale(orca, w, gd, fetched, dry_run):
+    """終了の印が無いまま動きが止まった作業場を、確認待ちにして人に見せる。閉じも消しもしない。"""
+    path, last, flag = w["path"], w.get("lastActivityAt") or 0, gd / STALE
+    status, comment = w.get("workspaceStatus") or "in-progress", w.get("comment") or ""
+
+    def put(new_status, text, *opts):
+        words = ["--comment", text] if not comment or comment.startswith(STALE_NOTE) else []
+        return run([orca, "worktree", "set", "--worktree", f"path:{path}", "--workspace-status", new_status,
+                    *words, *opts, "--json"])[0] == 0
+
+    try:
+        flagged = flag.read_text(encoding="ascii") if flag.exists() else None
+        if flagged not in (None, str(last)) and not dry_run:  # 確認待ちにした後に動いた
+            if not put("in-progress" if status == "in-review" else status, ""):
+                note(path, "動きが戻ったが、確認待ちを外せなかった")
+                return
+            flag.unlink()
+            note(path, "動きが戻ったので確認待ちを外した")
+        days = (time.time() * 1000 - last) / 86_400_000
+        if (not last or days < STALE_DAYS or w.get("isPinned") or (flagged == str(last) and not dry_run)
+                or any(x.get("state") == "working" for x in w.get("agents") or [])):
+            return
+        why = blocker(path, fetched) or "残すものは無い"
+        print("放置", path, f"{days:.0f}日動きが無い", why, sep=chr(9))
+        if dry_run:
+            return
+        day = datetime.fromtimestamp(last / 1000)
+        ok = put("in-review", f"{STALE_NOTE}{day.month}/{day.day}から動きが無い（{why}）。"
+                 "終えるなら、会話で「セッション終了」か、botに「閉じて」", "--unread")
+        if ok:
+            flag.write_text(str(last), encoding="ascii")
+        note(path, f"{days:.0f}日動きが無い（{why}）。" + ("確認待ちに変更" if ok else "状態変更に失敗"))
+    except (OSError, UnicodeError) as e:
+        note(path, f"動きの止まった作業場の確認に失敗（{type(e).__name__}）")
 
 
 def watch_request(orca, path, stamp):
@@ -401,6 +447,8 @@ def main():
                 report_request(orca, w, gd, stamp, a.dry_run)
             elif only:  # 待つ間に人が発言して印が外れた
                 note(path, "終了の印が外れたので残す")
+            elif gd:
+                check_stale(orca, w, gd, fetched, a.dry_run)
             continue
         idle_min = (now - (w.get("lastActivityAt") or now)) / 60000
         why, files = None, []
