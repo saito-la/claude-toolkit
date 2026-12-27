@@ -330,6 +330,13 @@ class Removal(unittest.TestCase):
         (self.wt / "new.txt").touch()
         self.assertIn("未コミットの変更がある", self.stale()[1])
 
+    def test_stale_reason_survives_failed_fetch(self):
+        self.git("remote", "set-url", "origin", str(self.root / "missing.git"))
+        self.assertIn("残すものは無い", self.stale()[1])
+        (self.gd / "pj-ended").touch()  # 消すほうは、最新を確かめられなければ残す
+        self.assertIn("最新状態を確認できない", self.go("")[0])
+        self.assertTrue(self.wt.exists())
+
     def test_stale_is_cleared_when_work_resumes(self):
         self.stale()
         calls, _ = self.stale(days=0, workspaceStatus="in-review", comment=self.sweep.STALE_NOTE + "x")

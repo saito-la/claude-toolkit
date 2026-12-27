@@ -173,7 +173,7 @@ def check_stale(orca, w, gd, fetched, dry_run):
         if (not last or days < STALE_DAYS or w.get("isPinned") or (flagged == str(last) and not dry_run)
                 or any(x.get("state") == "working" for x in w.get("agents") or [])):
             return
-        why = blocker(path, fetched) or "残すものは無い"
+        why = blocker(path, fetched, offline_ok=True) or "残すものは無い"
         print("放置", path, f"{days:.0f}日動きが無い", why, sep=chr(9))
         if dry_run:
             return
@@ -360,8 +360,9 @@ def ignored_originals(path, *opts):
     return None
 
 
-def blocker(path, fetched, allow_deleted=False):
-    """消してはいけない理由を1つ返す。無ければ None。allow_deleted なら、ファイルの削除だけの変更は許す。"""
+def blocker(path, fetched, allow_deleted=False, offline_ok=False):
+    """消してはいけない理由を1つ返す。無ければ None。allow_deleted なら、ファイルの削除だけの変更は許す。
+    offline_ok なら、fetch に失敗しても手元の origin と比べる。人に見せるためだけに使い、消す判断には使わない。"""
     rc, st = git(path, "status", "--porcelain")
     if rc != 0:
         return "git の状態が読めない"
@@ -373,9 +374,10 @@ def blocker(path, fetched, allow_deleted=False):
     key = (cd.strip(), default)
     if key not in fetched:
         rc, _ = git(path, "fetch", "--quiet", "origin", default, timeout=60)
-        if rc:
+        if rc and not offline_ok:
             return "origin の最新状態を確認できない"
-        fetched.add(key)
+        if not rc:
+            fetched.add(key)
     rc, ahead = git(path, "log", "--oneline", f"origin/{default}..HEAD")
     if rc != 0:
         return "origin との差が読めない"
