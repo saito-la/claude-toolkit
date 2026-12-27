@@ -4,12 +4,14 @@ import { canonSection, TODO_SECTIONS, refsOf, deadlineEntry, overdueReview } fro
 import { itemNumbers } from './forecast.mjs';
 import { ymdIn } from './ymd.mjs';
 import { minutesOf, stripLinks } from './today-actions.mjs';
+import { unmark } from './ledger-row.mjs';
 
 export const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const normalize = s => s.normalize('NFC').trim().replace(/^\s*-\s*\[[ !]\]\s*/, '').replace(/\s+/gu, ' ');
 const clean = s => normalize(stripLinks(s).replace(/^(?:-|\d+\.)\s*/, '')
   .replace(/^【(?:本日必須|最優先|期限超過)】/, '').replace(/（約?[\d時間分]+）/g, ''));
 const unique = a => [...new Set(a)].sort();
+// 行の固定の印は本文の一部として鍵に入る。先月と同じ文面で立て直した行は別の印を持つので、先月の「不要」が効かない
 export const ledgerKey = (path, row) => 'ledger:' + path + ':' + hash(normalize(row));
 const dayAfter = (date, days) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10);
 
@@ -156,7 +158,7 @@ export function verdicts(records, rowsOf) {
   return out;
 }
 
-const plain = s => s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+const plain = s => unmark(s).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
 
 // 画面から AI に頼んだ用件（op: errand）と、その結果（op: errand-end。target が頼んだ記録）。結果の記録は後から付くので、
 // 取り消しと並びでは、頼んだ時点の操作として扱う。結果が無ければ処理中。done は片付いた、stuck は本人の判断が要る。

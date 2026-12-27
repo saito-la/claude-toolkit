@@ -10,7 +10,8 @@
  *
  * 起点は前回の today.md の commit の時刻。today.md を git に入れないインスタンスでは today.md を最後に書いた時刻
  * （--since で変えられる）。項目ごとに見るもの：
- *   - 台帳の行：参照している行が今も未処理か。違えば、当日の控え（data/today-refs.json）の本文で探し直す
+ *   - 台帳の行：参照している行が今も未処理か。違えば、当日の控え（data/today-refs.json）の本文と固定の印で、台帳と
+ *     退避先（起点より後に足された行だけ）を探し直す。決め方は lib/ledger-row.mjs
  *   - メール：項目と台帳の行に書かれた Gmail の ID のスレッドで、起点より後に送った通・届いた通。
  *     台帳の行に書かれたアドレスとの、起点より後のやり取り（設定の gmail のアカウント。Gmail の設定が無ければメールは見ない）
  *   使い手の通か、送った・予約した・要確認・下書き・届いたのどれかは lib/gmail-kind.mjs で決める
@@ -19,7 +20,8 @@
  * なり、載り続ける（2026-11-08、11/4 08:31 に足された行に 08:38 の返信と 08:49 の続報があり、4日間「変化なし」で載った）。
  * 台帳の行を直せば起点も進むので、印が消える。
  * Gmail の ID もアドレスも持たない項目（台帳の行だけの項目を含む）は、送受信を機械で確かめられないので「鍵なし」を付け、「変化なし」と分ける。
- * 印は 閉じた・要確認・ずれた・送った・予約した・下書き・届いた・鍵なし・変化なし の組み合わせ。「下書き」は Gmail の未送信の下書きで、
+ * Gmail を読めなかった項目には「メール未確認」を付け、「変化なし」と分ける。
+ * 印は 閉じた・要確認・ずれた・送った・予約した・下書き・届いた・メール未確認・鍵なし・変化なし の組み合わせ。「下書き」は Gmail の未送信の下書きで、
  * 項目が求める送信が済んだ証拠にはならない。送るべき項目に「下書き」だけが付いていれば、まだ送っていない。
  * 結果は data/evidence.json にも書く。
  *
@@ -28,13 +30,14 @@
  */
 import { readFileSync, writeFileSync, existsSync, statSync } from 'fs';
 import { execFileSync } from 'child_process';
-import { dirname, basename, relative } from 'path';
+import { dirname, basename, join, relative } from 'path';
 import { refsOf, PROJECTS, FORECAST } from './today-refs.mjs';
 import { instance } from './lib/instance.mjs';
 import { viewFile, viewName } from './lib/today-actions.mjs';
 import { accessToken as tokenOf } from './lib/google.mjs';
 import { header, myAddresses, kindOf } from './lib/gmail-kind.mjs';
 import { unneeded, verdicts } from './lib/decisions.mjs';
+import { addedRows, bodyOf, trace } from './lib/ledger-row.mjs';
 import { decisionLog } from './lib/decision-log.mjs';
 
 const INST = instance();
@@ -97,10 +100,16 @@ try {
 
 // Gmail の設定が無ければ、メールは見ずに台帳の行だけを見る
 const token = GMAIL ? await tokenOf(GMAIL.credential) : null;
+// 読めなかった回数。消えた通（404）は「無い」と分かったので数えない
+let failures = 0;
 const get = async (path) => {
   if (!token) return null;
-  const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { headers: { Authorization: `Bearer ${token}` } });
-  return r.ok ? r.json() : null;
+  try {
+    const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (r.ok) return await r.json();
+    if (r.status !== 404) failures++;
+  } catch { failures++; }
+  return null;
 };
 const myAddrs = await myAddresses(get);
 const when = (m) => new Date(Number(m.internalDate)).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -122,8 +131,11 @@ function lineWritten(file, n) {
 const threadCache = new Map();
 async function laterInThread(id, startMs) {
   if (!threadCache.has(id)) {
+    const before = failures;
     const msg = await get(`messages/${id}?format=minimal`);
     const th = msg && await get(`threads/${msg.threadId}?${META}`);
+    // 読めなかった結果を控えると、同じ通を見る次の項目が「変化なし」になる
+    if (failures > before) return [];
     threadCache.set(id, th?.messages || []);
   }
   return threadCache.get(id).filter((m) => Number(m.internalDate) > startMs);
@@ -132,35 +144,58 @@ const addrCache = new Map();
 async function laterWith(addr, startMs) {
   const key = `${addr} ${startMs}`;
   if (!addrCache.has(key)) {
+    const before = failures;
     const q = encodeURIComponent(`{from:${addr} to:${addr} cc:${addr}} after:${Math.floor(startMs / 1000)}`);
     const list = (await get(`messages?q=${q}&maxResults=5`))?.messages || [];
-    addrCache.set(key, (await Promise.all(list.map((m) => get(`messages/${m.id}?${META}`)))).filter(Boolean));
+    const found = (await Promise.all(list.map((m) => get(`messages/${m.id}?${META}`)))).filter(Boolean);
+    if (failures > before) return found;
+    addrCache.set(key, found);
   }
   return addrCache.get(key);
 }
 
-// 行番号は動く。控えの本文と照合できたチェックだけを完了の根拠にする。
+// 起点の時点の台帳と退避先の行。git から引く。git の外と、その時点に無かったファイルは空
+const split = (text) => text.split(/\r?\n/);
+const old = new Map();
+function rowsThen(path) {
+  if (!old.has(path)) {
+    const git = (...args) => execFileSync('git', ['-C', dirname(path), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+    try { old.set(path, split(git('show', `${git('rev-list', '-1', `--before=${since.toISOString()}`, 'HEAD').trim()}:./${basename(path)}`))); }
+    catch { old.set(path, []); }
+  }
+  return old.get(path);
+}
+// 退避先に、起点より後で足された行
+const archives = new Map();
+function newlyArchived(file) {
+  const path = join(dirname(file), 'action-items-archive.md');
+  if (!archives.has(path)) {
+    let now = [];
+    try { now = split(readFileSync(path, 'utf8')); } catch { /* 退避先が無い */ }
+    // 退避先はあるのに起点の中身を引けないと、前からある行と見分けられないので使わない
+    archives.set(path, now.length && !rowsThen(path).length && !rowsThen(file).length ? [] : addedRows(rowsThen(path), now));
+  }
+  return archives.get(path);
+}
+
+// 行番号は動く。控えの本文か固定の印で照合できたものだけを、完了の根拠にする。
 function ledgerState(path, n) {
   const file = `${PROJECTS}/${path}`;
   const pinned = snap[`${path}:${n}`];
   const unknown = (reason) => ({ mark: '要確認', note: `${path}:${n} ${reason}` });
   let rows;
-  try { rows = readFileSync(file, 'utf8').split(/\r?\n/); }
+  try { rows = split(readFileSync(file, 'utf8')); }
   catch (e) { return unknown(`台帳を読めない（${e.code}）`); }
   if (!/^\s*- \[[ !]\]\s+/.test(pinned ?? '')) return unknown('未処理の行の控えが無い');
   if (rows[n - 1] === pinned) return { file, line: n, row: pinned };
-  const moved = rows.indexOf(pinned);
-  if (moved !== -1) {
-    if (rows.lastIndexOf(pinned) !== moved) return unknown('同じ本文が複数ある');
-    return { file, line: moved + 1, row: pinned, mark: 'ずれた', note: `${path}:${n} → ${moved + 1}` };
+  const now = trace(pinned, rows, newlyArchived(file), rowsThen(file));
+  if (now.state === 'open') {
+    return now.line === n ? { file, line: n, row: now.row } : { file, line: now.line, row: now.row, mark: 'ずれた', note: `${path}:${n} → ${now.line}` };
   }
-  const checked = pinned.trimEnd().replace(/- \[[ !]\]/, '- [x]');
-  const matches = rows.filter((r) => {
-    const line = r.trimEnd().replace(/- \[X\]/, '- [x]');
-    return line === checked || line.startsWith(checked + ' 済み：');
-  });
-  if (matches.length === 1) return { mark: '閉じた', note: `${path}:${n} の本文と完了印を確認` };
-  return unknown('控えの本文と照合できない。変更・移動・退避先を確かめる');
+  const where = now.archived ? '退避先' : `${now.line}行`;
+  if (now.state === 'closed' && now.by !== 'near') return { mark: '閉じた', note: `${path}:${n} の${now.by === 'mark' ? '印' : '本文'}と完了印を確認（${where}）` };
+  if (now.row) return unknown(`${now.state === 'closed' ? '閉じたとみられる' : '書き直されたとみられる'}（${where}）：${bodyOf(now.row).slice(0, 80)}`);
+  return unknown(`控えの本文と照合できない（${now.reason}）`);
 }
 
 const out = [];
@@ -182,12 +217,14 @@ for (const it of items) {
     for (const m of row.matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)) keys.addrs.add(m[0].toLowerCase());
   }
   const seen = new Map();
+  const before = failures;
   for (const id of keys.ids) for (const m of await laterInThread(id, startMs)) seen.set(m.id, m);
   for (const a of keys.addrs) if (!myAddrs.includes(a)) for (const m of await laterWith(a, startMs)) seen.set(m.id, m);
   for (const m of [...seen.values()].sort((a, b) => a.internalDate - b.internalDate)) {
     marks.add(kind(m));
     notes.push(brief(m));
   }
+  if (failures > before) { marks.add('メール未確認'); notes.push('Gmail を読めず、送受信の有無は分からない'); }
   if (!marks.size) marks.add(keys.ids.size || keys.addrs.size ? '変化なし' : '鍵なし');
   out.push({ section: it.section, text: it.text.replace(/\s*\[[^\]]+\]\(pj:\/\/[^)]*\)/g, '').slice(0, 80), marks: [...marks], notes });
 }
@@ -195,6 +232,7 @@ for (const it of items) {
 writeFileSync(INST.file('data', 'evidence.json'), JSON.stringify({ since: since.toISOString(), items: out }, null, 1));
 const calm = out.filter((x) => x.marks[0] === '変化なし');
 const keyless = out.filter((x) => x.marks[0] === '鍵なし');
+if (failures) console.log(`⚠ Gmail を ${failures} 回読めなかった。「メール未確認」の項目は、変化が無いのではなく分からない`);
 if (!token) console.log('Gmail の設定が無いので、メールの送受信は見ていない。台帳の行だけを見た');
 console.log(`起点 ${since.toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })} から。${out.length} 項目のうち変化なし ${calm.length}、鍵なし ${keyless.length}、読む必要あり ${out.length - calm.length - keyless.length}`);
 for (const x of out.filter((x) => !['変化なし', '鍵なし'].includes(x.marks[0]))) {

@@ -341,6 +341,33 @@ globalThis.fetch = async (url, opts) => {
             if mark != '閉じた':
                 self.assertNotIn('閉じた', items[index]['marks'])
 
+    def test_archived_since_morning_and_unread_mail(self):
+        projects = self.root / 'Projects'
+        projects.mkdir()
+        env = dict(self.env, GIT_AUTHOR_DATE='2032-03-01T00:00:00Z', GIT_COMMITTER_DATE='2032-03-01T00:00:00Z')
+        git = lambda *a: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=me@example.org', *a],
+                                        cwd=projects, env=env, check=True, capture_output=True)
+        rows = ['- [ ] 票を書く', '- [ ] 月次の報告', '- [ ] 見積を頼む <!-- id:k7f3m2q9 -->', '- [ ] 返事を待つ 待ち：desk@example.org 2032-02-20']
+        self.write('Projects/action-items.md', '\n'.join(rows))
+        self.write('Projects/action-items-archive.md', '- [x] 月次の報告 済み：2月分')
+        git('init', '-q'); git('add', '.'); git('commit', '-qm', '1')
+        self.write('Projects/action-items.md', rows[3])
+        self.write('Projects/action-items-archive.md', '\n'.join(['- [x] 月次の報告 済み：2月分', '- [x] 票を書く 済み：確認',
+                                                                 '- [x] 先方が辞退 <!-- id:k7f3m2q9 -->']))
+        self.write('today.md', '# 2032-03-01\n## やること\n' + '\n'.join(f'{n}. 用件{n} ‹action-items.md:{n}›' for n in (1, 2, 3, 4)))
+        self.write('data/today-refs.json', dict(day='# 2032-03-01', rows={f'action-items.md:{i + 1}': r for i, r in enumerate(rows)}))
+        cfg = json.loads((self.root / 'assistant.json').read_text()) if (self.root / 'assistant.json').exists() else {}
+        self.write('assistant.json', dict(cfg, credentialDir=str(self.root), gmail=dict(credential='fake.json', account='me@example.org')))
+        self.write('fake.json', dict(expiry_date=10**13, access_token='sample'))
+        self.write('down.mjs', "globalThis.fetch = async () => new Response('', { status: 503 });")
+        output = self.invoke('evidence', '--since', '2032-03-01T01:00:00Z', options=('--import', './down.mjs'))
+        marks = [i['marks'] for i in json.loads((self.root / 'data/evidence.json').read_text(encoding='utf-8'))['items']]
+        # 先月に閉じた同じ文面の行を、今日閉じたと読まない
+        self.assertEqual([m[0] for m in marks[:3]], ['閉じた', '要確認', '閉じた'])
+        self.assertIn('メール未確認', marks[3])
+        self.assertNotIn('変化なし', marks[3])
+        self.assertIn('読めなかった', output)
+
     def test_missing_reference_keeps_task_and_marks_step(self):
         self.collect_rows('- [ ] 期限3/19 見本を送る')
         self.write('today.md', '# 2032-03-01')
