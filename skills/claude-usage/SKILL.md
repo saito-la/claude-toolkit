@@ -1,6 +1,6 @@
 ---
 name: claude-usage
-description: コーディングエージェント（Claude Code・Codex CLI・Antigravity CLI）のセッション記録から、端末ごとの使用時間・VS Code と CLI の割合・セッションの並行・依頼の数・トークン量を CSV に書き出し、複数の端末の分をまとめて集計するスキル。「使用状況を書き出して」「Claude の使用状況を集計して」「どれくらい Claude を使っているか調べて」「VS Code と CLI のどちらを使っているか」「セッションをいくつ並行しているか」と言われたときに使う。
+description: 「使用状況を集計して」「どれくらい Claude を使っているか」。Claude Code・Codex・Antigravity の記録から、端末ごとの時間・並行数・依頼数・トークンを CSV に書き出して集計する。
 ---
 
 # エージェントの使用状況

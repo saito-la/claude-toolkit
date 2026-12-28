@@ -1,6 +1,6 @@
 ---
 name: schedule-reply
-description: tonton／Nextonton（nextonton.inotai.net）／調整さん／よていくん（yotei-kun.jp）の日程調整入力依頼メールに、カレンダーの空き（config.availabilityで設定した営業時間）でconfig.displayNameの名義で自動回答するスキル。Gmailのinboxを検知し、空き判定→自動入力・送信→送信後にブラウザで確認→処理済みメールを Scheduling ラベルへ移動＋既読化する。「日程調整メールに回答して」「tonton/Nextonton/調整さん/よていくんに回答して」「予定くんに入力して」「スケジューラを回して」「日程調整の自動回答をして」等でトリガーする。実体は scripts/poll.mjs の Node CLI（このスキルは呼び出し口）。要個別セットアップ（config.json作成・Google認証・Playwright）。
+description: 「日程調整メールに回答して」「予定くんに入力して」。tonton／Nextonton（nextonton.inotai.net）・調整さん・よていくん（yotei-kun.jp）に、カレンダーの空きで自動回答する。要個別セットアップ。
 ---
 
 # schedule-reply — 日程調整メール自動回答

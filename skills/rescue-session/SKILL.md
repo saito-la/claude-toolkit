@@ -1,6 +1,6 @@
 ---
 name: rescue-session
-description: API Error で続けられなくなった Claude Code のセッションから、指示・報告・ツール実行結果を読める Markdown に回収するスキル。「セッションを回収して」「API Error で止まった会話を読めるようにして」等でトリガーする。「続けて」と打っても `API Error: No response from API` しか返らないとき、落ちたセッションの作業を新しいセッションで続けたいときに使う。
+description: 「セッションを回収して」「API Error で止まった」。続けられなくなった Claude Code のセッションから、指示・報告・実行結果を読める Markdown に取り出す。
 ---
 
 # セッションの回収

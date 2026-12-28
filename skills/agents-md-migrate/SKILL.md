@@ -1,6 +1,6 @@
 ---
 name: agents-md-migrate
-description: プロジェクトの指示ファイルを CLAUDE.md から AGENTS.md へ移す。「AGENTS.md に移して」「CLAUDE.md を AGENTS.md にして」「指示ファイルを移行して」と言われたとき、インストーラが「CLAUDE.md が残っている」と知らせたとき、CLAUDE.md と AGENTS.md が同じフォルダに両方あるときに使う。
+description: 「AGENTS.md に移して」「指示ファイルを移行して」。プロジェクトの指示を CLAUDE.md から AGENTS.md へ移す。両方が同じフォルダにあるとき、インストーラが「CLAUDE.md が残っている」と知らせたときにも使う。
 ---
 
 # agents-md-migrate
