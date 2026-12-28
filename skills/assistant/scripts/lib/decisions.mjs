@@ -107,14 +107,16 @@ export function board(source, visible, input = {}, rows = {}) {
     const src = lookup(line);
     const dates = unique([...src.dates, ...deadlines.filter(d => d.numbers.includes(no)).map(d => d.date)]);
     const title = clean(line.replace(/<!-- .*? -->/g, ''));
-    const urgent = /【(?:本日必須|期限超過)】/.test(line);
+    // 今日外せない件と、期限を過ぎただけの件は、画面で分けて出す。urgent はどちらかに当たるもの
+    const must = line.includes('【本日必須】'), overdue = line.includes('【期限超過】');
+    const urgent = must || overdue;
     const priority = line.includes('【最優先】');
     const steps = children.length ? children : [line];
     for (const step of steps) {
       const action = children.length ? clean(step) : title;
       const id = hash([src.keys, children.length ? action : '']);
       const who = (action + ' ' + title).match(/([^\s、。（）]{1,12}(?:さん|先生|御中))(?:に|へ|と|から)/)?.[1];
-      items.push({ no, id, title, action, section, dates, urgent, priority, who,
+      items.push({ no, id, title, action, section, dates, urgent, must, overdue, priority, who,
         initial: initial.has(no), minutes: minutesOf(step), reason: reasons.get(no),
         label: labels.get(no), sources: src.labels, keys: src.keys, news: src.news, start: src.start });
     }
