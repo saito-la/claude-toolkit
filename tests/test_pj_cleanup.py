@@ -154,6 +154,70 @@ class Cleanup(unittest.TestCase):
     def test_no_keyword_detection(self):
         self.assertIsNone(self.submit("セッション終了の処理と終了コード0を調べて"))
 
+    def finish(self, *args):
+        """作業場の中で wt-finish.sh を動かし、終了の印が置かれたかと出力を返す。Orca は動かさない。"""
+        home = self.main.parent
+        fake = home / "bin"
+        fake.mkdir(exist_ok=True)
+        (fake / "orca").write_text("#!/bin/sh" + chr(10) + "exit 1" + chr(10))
+        (fake / "orca").chmod(0o755)
+        for repo, cmd in ((self.main, ["init", "--bare", str(home / "origin.git")]),
+                          (self.main, ["remote", "add", "origin", str(home / "origin.git")]),
+                          (self.main, ["push", "origin", "HEAD:main"]), (self.main, ["fetch", "origin"])):
+            subprocess.run(["git", *cmd], cwd=repo, capture_output=True)
+        env = dict(os.environ, HOME=str(home), PATH=f"{fake}{os.pathsep}{os.environ['PATH']}")
+        r = subprocess.run([BASH, str(PJ / "wt-finish.sh"), *args], cwd=self.wt, env=env,
+                           capture_output=True, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        mark = self.main / ".git/worktrees" / self.wt.name.replace(" ", "-") / "pj-ended"
+        return mark.exists() or (load_script(PJ / "wt-sweep.py").marked(self.wt)), r.stdout
+
+    def say_claude(self, prompt):
+        """Claude の会話での発言。宣言の記録が残ったかを返す。"""
+        hook = load_script(PJ.parents[2] / "hooks/pj-ended-reset.py")
+        with (patch.object(hook, "_monthly_report_selfheal"),
+              patch.object(Path, "home", return_value=self.main.parent),
+              patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.output)}),
+              patch("sys.stdin", io.StringIO(json.dumps({"prompt": prompt}))),
+              patch.object(hook, "subprocess", wraps=subprocess) as proc):
+            proc.run = subprocess.run
+            proc.Popen.return_value = None
+            hook.main()
+        sweep = load_script(PJ / "wt-sweep.py")
+        return sweep.request(sweep.git_dir(self.wt)) is not None
+
+    def test_close_needs_declaration(self):
+        ended, out = self.finish()
+        self.assertFalse(ended)
+        self.assertIn("終了の宣言の記録が無い", out)
+        self.assertTrue(self.say_claude("送信したので確認して。セッション終了"))
+        self.assertFalse(self.finish("--keep")[0])
+        self.assertFalse(self.say_claude("続けて"))
+        self.assertFalse(self.finish()[0])
+        self.assertTrue(self.say_claude("セッション終了"))
+        self.assertTrue(self.say_claude("<task-notification>終わった</task-notification>"))
+        self.assertTrue(self.finish()[0])
+
+    def test_close_by_other_words_or_own_workspace(self):
+        self.assertTrue(self.finish("--declared", "はい")[0])
+        self.assertFalse(self.say_claude("続けて"))
+        self.assertTrue(self.finish("--own")[0])
+        log = (self.main.parent / ".cache/pj/wt-cleanup.log").read_text(encoding="utf-8")
+        self.assertIn("本人の発言「はい」", log)
+        self.assertIn("AIが自分で開いた作業場", log)
+
+    def test_declaration_words(self):
+        hook = load_script(PJ.parents[2] / "hooks/pj-ended-reset.py")
+        for text in ("セッション終了", "セッションを終わります", "session終了", "session 終了", "finish session", "終了します。",
+                     "けして。セッション終了", "セッション終了。すぐに見つかるようにまとめておいて。", "セッション終了済みです",
+                     "全て終えたら、セッション終了。", "こちらのセッションは終了して。", "一旦セッション終了します", "閉じて"):
+            self.assertTrue(hook.declared(text), text)
+        for text in ("セッション終了の処理と終了コード0を調べて", "「セッション終了」と打つまで待って", "続けて", "はい",
+                     "セッションを終了しないで", "セッション終了後に何が起きますか", "セッションを終える前に確認したい",
+                     "この作業が終わったら知らせて", "台帳の行を閉じて", "セッション終了しますか",
+                     '<pasted_content id="a">セッション終了</pasted_content id="a"> これを読んで'):
+            self.assertFalse(hook.declared(text), text)
+
     def test_no_alert_for_older_error_or_working_agent(self):
         sweep, gd, stamp, w = self.pending()
         with patch.object(sweep, "run") as run, patch("sys.stdout", io.StringIO()):

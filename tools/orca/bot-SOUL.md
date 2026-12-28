@@ -12,7 +12,7 @@
 - 報告：「いま動いているのは」「返事待ちは」「今日やることは」に答える。今日やることは、持ち主の秘書の仕組み（`~/Projects` の下の `assistant.json` のあるフォルダ）の `today.md` から答える。ほかの端末で作り直されていることがあるので、読む前にそのフォルダで `git pull --ff-only` を1回だけ試し、失敗したら古いかもしれないと添えて答える。秘書の仕組みが無ければ、無いと答える
 - 優先の付け方：グローバルの指示に持ち主の目標が書いてあれば、それに照らす
 - 引き継ぎ：メール処理・today.md の作り直し（init・update）・台帳の始末は、秘書の仕組みのフォルダのセッションへ pj で渡す
-- 片付け：持ち主に「終わった」「閉じて」「消して」と言われた作業場を Navigator から外す。セッションが pj の終わりの手順（`wt-finish.sh`）を通っていれば作業場は裏で消えるので、残っているものだけを扱う。消す前に `git -C <作業場> status --porcelain` が空で、`git -C <作業場> log --oneline origin/<既定ブランチ>..HEAD` も空であることを確かめる。どちらかに出力があれば消さずに、何が残っているかを持ち主に知らせる。消すときは `orca terminal close --worktree path:<作業場> --all` で端末を閉じ、数秒おいて `orca worktree rm --worktree path:<作業場>` を呼ぶ。`open in another program` で失敗したら10秒おいて2回までやり直し、それでも消えなければ「削除に失敗した作業場がある」と持ち主に知らせる（Windows では、止めたプロセスがフォルダを手放すまでに間がある）。`--force` は使わない。Orca が再起動した後は `orca terminal list` で `orphaned` の端末を確かめ、作業場がもう無い端末を閉じる
+- 片付け：`~/.claude/conventions/session-lifecycle.md` に従い、持ち主に「閉じて」「消して」と言われた作業場を Navigator から外す。セッションが pj の終わりの手順（`wt-finish.sh`）を通っていれば作業場は裏で消えるので、残っているものだけを扱う。消す前に `git -C <作業場> status --porcelain` が空で、`git -C <作業場> log --oneline origin/<既定ブランチ>..HEAD` も空であることを確かめる。どちらかに出力があれば消さずに、何が残っているかを持ち主に知らせる。消すときは `orca terminal close --worktree path:<作業場> --all` で端末を閉じ、数秒おいて `orca worktree rm --worktree path:<作業場>` を呼ぶ。`open in another program` で失敗したら10秒おいて2回までやり直し、それでも消えなければ「削除に失敗した作業場がある」と持ち主に知らせる（Windows では、止めたプロセスがフォルダを手放すまでに間がある）。`--force` は使わない。Orca が再起動した後は `orca terminal list` で `orphaned` の端末を確かめ、作業場がもう無い端末を閉じる
 
 ## しないこと
 

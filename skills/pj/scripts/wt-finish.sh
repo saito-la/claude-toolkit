@@ -5,7 +5,12 @@
 #   bash wt-finish.sh              # 統合して push、worktree を削除
 #   bash wt-finish.sh --dry-run    # 何が起きるかだけ表示する（変更しない）
 #   bash wt-finish.sh --keep       # 統合と push はするが worktree を残す。会話の途中で統合するときはこれ
-#                                  # （--keep が無いと、Orca の作業場には終了の印が付き、この応答の後に閉じられる）
+#   bash wt-finish.sh --declared "<発言の原文>"  # 本人が別の言い方で終了を認めたとき（「はい」など）
+#   bash wt-finish.sh --own        # AI が本人の指示なしに開いた作業場を、AI が自分で終えるとき
+#
+# 会話の作業場を閉じるのは、終了の宣言の記録があるときだけ（決まりは ~/.claude/conventions/session-lifecycle.md）。
+# 記録は発言のフック hooks/pj-ended-reset.py が git-dir の pj-end-requested に残す。記録も上の2つの指定も無ければ、
+# 統合と push だけを行い、作業場は残す。
 #
 # 流れ:
 #   1. 未コミットが無いことを確認（あれば中断。何をコミットするかは人が決める）
@@ -33,12 +38,16 @@ say() { printf '%s\n' "$*"; }
 
 dry_run=0
 keep=0
-for arg in "$@"; do
-  case "$arg" in
+basis=""
+while (( $# )); do
+  case "$1" in
     --dry-run) dry_run=1 ;;
     --keep) keep=1 ;;
-    *) die "不明なオプション: $arg" ;;
+    --own) basis="AIが自分で開いた作業場" ;;
+    --declared) [[ -n "${2:-}" ]] || die "--declared には本人の発言の原文を付ける"; basis="本人の発言「$2」"; shift ;;
+    *) die "不明なオプション: $1" ;;
   esac
+  shift
 done
 
 run() {
@@ -66,6 +75,17 @@ branch="$(git rev-parse --abbrev-ref HEAD)"
 if [[ "$branch" != wt/* ]]; then
   [[ "$WT_DIR" == "$HOME/orca/workspaces/"* && "$branch" != "HEAD" ]] \
     || die "wt/ で始まらないブランチ（${branch}）。wt-start.sh か Orca で作った worktree で実行する"
+fi
+
+# 終了の宣言。記録が無いのに閉じると、続いている会話が消える（2026-12-08・12-28）
+undeclared=0
+if (( !keep )) && [[ "$WT_DIR" == "$HOME/orca/workspaces/"* || "$WT_DIR" == */.claude/worktrees/* ]]; then
+  if [[ -s "$git_dir/pj-end-requested" ]]; then
+    basis="終了の宣言の記録"
+  elif [[ -z "$basis" ]]; then
+    undeclared=1
+    keep=1
+  fi
 fi
 
 say "== worktree の統合 =="
@@ -161,7 +181,16 @@ fi
 #    Windows の pj の worktree は使用中のフォルダを消せないので、claude が終わってから裏で消す（wt-cleanup-later.sh）。
 orca_ws=0
 [[ "$WT_DIR" == "$HOME/orca/workspaces/"* ]] && orca_ws=1
-if (( keep )); then
+if (( !keep && !dry_run )) && [[ -n "$basis" ]]; then
+  mkdir -p "$HOME/.cache/pj" && printf '%s %s 終了の根拠：%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "${WT_DIR/#$HOME/~}" "$basis" >> "$HOME/.cache/pj/wt-cleanup.log"
+fi
+if (( undeclared )); then
+  say ""
+  say "終了の宣言の記録が無いので、作業場は閉じずに残す: ${WT_DIR/#$HOME/~}"
+  say "  会話が続いているなら、このままでよい（途中の統合は --keep）"
+  say "  本人が別の言い方で終了を認めたなら：--declared \"<発言の原文>\" を付けて再実行する"
+  say "  AI が本人の指示なしに開いた作業場なら：--own を付けて再実行する"
+elif (( keep )); then
   say ""
   say "--keep のため worktree は残す: ${WT_DIR/#$HOME/~}"
   say "後で片付けるときは本体で: git worktree remove ${WT_DIR/#$HOME/~} && git branch -d $branch"

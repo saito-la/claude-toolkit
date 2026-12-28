@@ -469,9 +469,9 @@ def main():
         gd = git_dir(path)
         if not gd or not (gd / MARK).exists():
             stamp = request(gd)
-            if stamp:
-                report_request(orca, w, gd, stamp, a.dry_run)
-            elif not only and gd and ai_made(w, ws) and ai_finished(w, gd, fetched):
+            if stamp and report_request(orca, w, gd, stamp, a.dry_run):
+                continue
+            if not only and gd and ai_made(w, ws) and ai_finished(w, gd, fetched):
                 if a.dry_run:
                     print(f"閉じる（dry-run）\t{path}\tAI が作った作業場")
                     continue

@@ -60,7 +60,7 @@ SDTM の適合性検証を回す
 
 ### 有効にする
 
-頼まれたときに Claude が `notify-chat-arm.sh` を実行して有効にする。頼まれ方・コマンド・`once`／`session`／`--off`・要約に書いてよいことは `instructions/tools.md`「作業完了の Chat 通知」が正本。
+頼まれたときに Claude が `notify-chat-arm.sh` を実行して有効にする。頼まれ方・コマンド・`once`／`session`／`--off`・要約に書いてよいことは `guides/NOTIFY.md` が正本。
 
 ### 通知が出る条件
 
@@ -354,10 +354,10 @@ osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"
 
 ## pj の終了の印
 
-`skills/pj/scripts/wt-finish.sh` は、終了の手順で統合した Orca の作業場の git-dir に印 `pj-ended` を置く。印を扱うフックが2つあり、`install.py` が両方を登録する。仕組みと理由は `skills/pj/README.md`「4. Orca で開く」。
+`skills/pj/scripts/wt-finish.sh` は、終了の手順で統合した Orca の作業場の git-dir に印 `pj-ended` を置く。印を扱うフックが2つあり、`install.py` が両方を登録する。閉じる条件は `conventions/session-lifecycle.md`、仕組みは `skills/pj/README.md`「4. Orca で開く」。
 
 - `pj-ended-sweep.py`（Stop）：応答の終わりに印があれば、`wt-sweep.py --only` をその作業場に対して端末から切り離して起動する。`wt-sweep.py` は少し待ってから印と未コミット等を確かめ直し、作業場を閉じて消す
-- `pj-ended-reset.py`（UserPromptSubmit）：終了の後に人がまた発言したら、その作業場はもう終わっていないので、印を消し、Orca のボードの状態を「進行中」に戻す。Codexで終了指示が中断した場合の検知は[pjの終了手順](../skills/pj/README.md#4-orca-で開く)を参照。同じフックで、月次報告の定期実行を新しい形に直す確かめもする（Mac だけ、6時間に1回。`tools/monthly-report/README.md`「3.」）
+- `pj-ended-reset.py`（UserPromptSubmit）：発言に終了の宣言があれば記録し、無ければ前の宣言と印を消して、Orca のボードの状態を「進行中」に戻す。同じフックで、月次報告の定期実行を新しい形に直す確かめもする（Mac だけ、6時間に1回。`tools/monthly-report/README.md`「3.」）
 - どちらも印の有無を git の1回の呼び出しで見て、無ければ何もしない。後の処理は待たずに切り離し、どこで失敗しても応答と発言は止めない
 
 ```json
@@ -371,7 +371,7 @@ osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"
 
 ## AI 用 Chrome の残りタブの検査
 
-`browser-tab-check.py` は `instructions/tools.md`「ブラウザのタブの後始末」を機械で支える。Bash の PreToolUse・PostToolUse・PostToolUseFailure と Stop で呼ぶ。
+`browser-tab-check.py` は `guides/BROWSER.md` 2章を機械で支える。Bash の PreToolUse・PostToolUse・PostToolUseFailure と Stop で呼ぶ。
 
 ### 仕組み
 
@@ -384,7 +384,7 @@ osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"
 
 ### 経緯
 
-2026-11-18、AI 用 Chrome が出しっぱなしになっていた（UTokyo 側に2枚、Private 側に1枚。どれも CDP に接続中のプロセスが無かった）。tools.md の決まりは 11/14 から入っていたが、その後のセッションが守っていなかったため、文章に加えて機械の歯止めを入れた。
+2026-11-18、AI 用 Chrome が出しっぱなしになっていた（UTokyo 側に2枚、Private 側に1枚。どれも CDP に接続中のプロセスが無かった）。決まりは 11/14 から入っていたが、その後のセッションが守っていなかったため、文章に加えて機械の歯止めを入れた。
 
 2026-11-27、ブラウザを使っていないセッションで毎ターン block されていた。旧版は「使った形跡」を会話の記録の全文から探していたため、フック自身の block の文面（ポート番号を含む）や CLAUDE.md の取り込みで当たり、基準も SessionStart 時点のタブとの差分だったため、並行するほかのセッションのタブを数えていた。block のたびに Claude の返答がタブの一言に置き換わり、focus mode では本来の返答が見えなくなった。判定をこのセッションの Bash の呼び出しの前後の差分に改めた。同日、コマンドの文面で対象の呼び出しを絞ると、スキルの CLI と Claude が書いたスクリプトの実行（多くは後始末の `releaseChrome` を通さない）を取りこぼすと分かり、すべての Bash の呼び出しを見て、ほかのセッションと時間が重なったときだけ文面の印で絞る形にした。
 
