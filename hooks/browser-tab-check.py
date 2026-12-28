@@ -3,7 +3,7 @@
 # hook-agents: claude codex agy  （動かすエージェント。agent-hook.py が読む。書式は hooks/README.md「複数のエージェントでのフック」）
 """AI 操作用の常駐 Chrome（CDP）に、このセッションが開いたまま残したタブを Stop で検出する。
 
-instructions/tools.md「ブラウザのタブの後始末」を機械で支える歯止め。自動では閉じない
+guides/BROWSER.md 2章「ブラウザのタブの後始末」を機械で支える歯止め。自動では閉じない
 （人に見せるために開いたタブを巻き込まないため）。閉じるかどうかは Claude が判断する。
 
 - 対象のブラウザは、起動中のプロセスの引数から引く。`--remote-debugging-port=<N>` と、
@@ -194,10 +194,10 @@ def on_stop(data, sid):
     lines = [f"  ポート {p}：{(t.get('title') or '')[:40]}　{(t.get('url') or '')[:80]}　(id {t['id']})" for p, t in left]
     reason = (
         "このセッションのツール呼び出しで AI 操作用の Chrome に開いたタブが残っています：\n" + "\n".join(lines)
-        + "\ntools.md「ブラウザのタブの後始末」に従い、作業が終わったタブは閉じる"
+        + "\n~/.claude/BROWSER.md 2章に従い、作業が終わったタブは閉じる"
         "（CDP の /json/close/<id>、または Target.closeTarget）。人に見せるために開いたタブは残してよい。"
         "閉じた結果そのブラウザにタブが1つも残らなければ、アプリも終了する。"
-        "後始末の後の最後の発言は、tools.md「Stop フックに止められたとき」のとおり、"
+        "後始末の後の最後の発言には、"
         "直前の返答を省かずに載せ直し、タブの扱いは末尾に一言だけ添える。"
     )
     print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))

@@ -303,6 +303,13 @@ def main():
     r = run(["nobody", "whoami"], env)
     ok("設定の無いアカウントで止まる", r.returncode != 0 and "login" in r.stderr, r.stderr)
 
+    # 11 npm の Box CLI の書き方には、正しい書き方を返す。一覧の案内は標準出力に混ぜない
+    for old in (["files:get", "1", "--json"], ["search", "x"]):
+        r = run(old, env)
+        ok("旧 CLI の書き方に案内を返す（%s）" % old[0], r.returncode == 2 and "get files/<ID>" in r.stderr and not r.stdout, r.stderr)
+    r = run(["accounts"], env)
+    ok("accounts の標準出力は一覧だけ", len(r.stdout.splitlines()) == 1 and "WebFetch" in r.stderr, r.stdout + r.stderr)
+
     print("\n%d 件失敗" % len(fails) if fails else "\nすべて通った")
     sys.exit(1 if fails else 0)
 

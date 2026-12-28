@@ -47,6 +47,9 @@
 # 並び：PJ_ORCA_PARENT に Orca の bot の名前を置くと、新しい作業場を一覧でその bot の下に並べる。
 # 置かない・その名前の bot がこの端末に無いときは、独立した作業場にする。
 #
+# 名前：PJ_ORCA_LABEL に用件を置くと、新しい作業場を一覧に「用件 · 案件のフォルダ名」と出す。変わるのは表示だけで、
+# フォルダとブランチの名前は <フォルダ名>-<月日-時分秒> のまま。付けられなくても起動は止めない。
+#
 # 作業場の基点は、ローカルの既定ブランチと origin のどちらが他方を含むかで選ぶ（下の「作業場の
 # 基点」）。下位フォルダが作業場に入らないときは、作業場を作らずに（作った後なら消して）理由を出す。
 #
@@ -262,20 +265,38 @@ sys.exit(0 if any(norm(r["path"]) == norm(os.environ["ROOT"]) for r in json.load
     "$ORCA" repo add --path "$root" --json >/dev/null 2>&1 \
       || { echo "pj-orca.sh: Orca への登録に失敗した: $root" >&2; return 1; }
   fi
-  local parent=(--no-parent) home=""
+  local home=""
   if [[ -n "${PJ_ORCA_PARENT:-}" ]]; then
     home="$(orca_json worktree ps | python3 -c '
 import json, os, sys
 rows = json.load(sys.stdin)["result"]["worktrees"]
 print(next((w["worktreeId"] for w in rows if w.get("botHome") and w.get("bot") == os.environ["PJ_ORCA_PARENT"]), ""))
 ' 2>/dev/null)"
-    [[ -z "$home" ]] || parent=(--parent-worktree "$home")
   fi
-  orca_json worktree create --repo "path:$root" --name "$name" "${parent[@]}" --activate "$@" \
+  # 親は作った後に付ける。bot の会話の中から親を指定して作ると、Orca はその会話で作った印を作業場に付け、会話が閉じた後は、
+  # 手の空いた作業場を一覧のどこにも出さない（1.4.324 で確認）。独立で作れば会話の印は付かず、いつも bot の下に出る
+  local made
+  made="$(orca_json worktree create --repo "path:$root" --name "$name" --no-parent --activate "$@" \
     | python3 -c "$PY_PATH"'
 import json
 print(json.load(sys.stdin)["result"]["worktree"]["path"])
-'
+')" || return 1
+  [[ -z "$home" ]] || "$ORCA" worktree set --worktree "path:$made" --parent-worktree "$home" --json >/dev/null 2>&1 \
+    || echo "pj-orca.sh: 作業場を $PJ_ORCA_PARENT の下に並べられなかった" >&2
+  [[ -z "${PJ_ORCA_LABEL:-}" ]] \
+    || "$ORCA" worktree set --worktree "path:$made" --display-name "$PJ_ORCA_LABEL · $(basename "$relpath")" --json >/dev/null 2>&1 || true
+  printf '%s\n' "$made"
+}
+
+# 一覧に出ている名前。人への案内はフォルダ名でなくこれを使う。引けなければフォルダ名
+shown_name() {  # <worktree>
+  local n
+  n="$(orca_json worktree list | DIR="$(pj_win "$1")" python3 -c "$PY_PATH"'
+import json
+print(next((w.get("displayName") or "" for w in json.load(sys.stdin)["result"]["worktrees"]
+            if norm(w["path"]) == norm(os.environ["DIR"])), ""))
+' 2>/dev/null)"
+  printf '%s\n' "${n:-$(basename "$(pj_posix "$1")")}"
 }
 
 run_in() {  # <worktree> <command> [端末の題名]
@@ -309,7 +330,7 @@ if [[ -n "$resume" ]]; then
     top="$(dirname "$top")"
     [[ "$top" == "$PROJECTS/"* ]] && resolve_claude_env "${top#"$PROJECTS"/}${sub:+/$sub}"
     resume_in "$dir" || exit 1
-    done_msg "→ セッション $resume を Orca の作業場 $(basename "$(pj_posix "$wt")") で再開しました"
+    done_msg "→ セッション $resume を Orca の作業場「$(shown_name "$wt")」で再開しました"
   fi
   [[ "$dir" == "$PROJECTS/"* ]] || { echo "pj-orca.sh: Orca の作業場でも ~/Projects の中でもない: $dir" >&2; exit 1; }
   relpath="${dir#"$PROJECTS"/}"
@@ -403,7 +424,7 @@ open_workspace() {
 if [[ -n "$resume" ]]; then
   open_workspace
   resume_in "${sub:+$(pj_posix "$wt")/$sub}" || exit 1
-  done_msg "→ セッション $resume を Orca の新しい作業場 $name で再開しました$base_note"
+  done_msg "→ セッション $resume を Orca の新しい作業場「$(shown_name "$wt")」で再開しました$base_note"
 fi
 
 if [[ -n "$request" ]]; then
@@ -418,7 +439,7 @@ if [[ -z "$sub" && -z "$claude_env$agent_home" && ( -z "$effort" || -n "$model" 
   [[ -n "$model" ]] && args+=(--model "$model")
   [[ -n "$effort" ]] && args+=(--effort "$effort")
   [[ -n "$prompt_file" ]] && args+=(--prompt "$(cat "$prompt_file")")
-  new_workspace "$root" "$name" ${base_args[@]+"${base_args[@]}"} "${args[@]}" >/dev/null || { echo "pj-orca.sh: 作業場の作成に失敗した" >&2; exit 1; }
+  wt="$(new_workspace "$root" "$name" ${base_args[@]+"${base_args[@]}"} "${args[@]}")" || { echo "pj-orca.sh: 作業場の作成に失敗した" >&2; exit 1; }
 else
   open_workspace
   agent_args=()
@@ -432,4 +453,4 @@ else
   fi
   run_in "$wt" "$(launch_line "$(pj_posix "$wt")${sub:+/$sub}" "$agent" ${agent_args[@]+"${agent_args[@]}"})" "$agent" || exit 1
 fi
-done_msg "→ $relpath を Orca の作業場 $name で起動しました${model:+（$agent $model${effort:+/$effort}）}$base_note"
+done_msg "→ $relpath を Orca の作業場「$(shown_name "$wt")」で起動しました${model:+（$agent $model${effort:+/$effort}）}$base_note"

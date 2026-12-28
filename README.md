@@ -14,6 +14,7 @@ Claude Code用の汎用Skill・規約集。プロジェクト非依存のツー�
 | [spreadsheet-structure](conventions/spreadsheet-structure.md) | スプレッドシート設計（入力層／表示層の分離・tidy table・権限境界でファイル分割） |
 | [file-naming-and-folder-hygiene](conventions/file-naming-and-folder-hygiene.md) | 共有ファイル・フォルダの命名と配置 |
 | [copy-paste-output-format](conventions/copy-paste-output-format.md) | コピペ前提テキストの出力作法（URL単独行・`.txt`/`pbcopy`） |
+| [session-lifecycle](conventions/session-lifecycle.md) | セッションと作業場を閉じてよい時と、残す条件 |
 | [session-end-auto-file-move](conventions/session-end-auto-file-move.md) | セッション終了時のテンポラリファイル自動移動ポリシー |
 | [email-draft-conventions](conventions/email-draft-conventions.md) | メール返信下書きの起案作法（起案フロー・下書きの単一性・スレッドと引用・宛先の決め方・送信前の確認） |
 | [email-address-ledger](conventions/email-address-ledger.md) | 確認済みメールアドレスの索引の持ち方（既定はプロジェクトの `AGENTS.md` に箇条書き・育てば CSV へ） |

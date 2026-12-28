@@ -1,6 +1,6 @@
 ---
 name: mcp-setup
-description: Claude Code に MCP サーバーを接続・設定するときに使うスキル（「MCPを使いたい」「Google DriveをClaudeに繋ぎたい」等）。
+description: 「MCPを使いたい」「Google DriveをClaudeに繋ぎたい」。Claude Code に MCP サーバーを接続・設定する。
 ---
 
 # MCPサーバー セットアップガイド

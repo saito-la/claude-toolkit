@@ -1,6 +1,6 @@
 ---
 name: markdown-export
-description: markdownファイルをWord(.docx)やPDFに変換したいとき（「Wordにして」「PDFにして」「docxで出力して」「印刷用に整形して」等）、スライドHTML（Claude Design 等が書き出す standalone HTML のデッキ）をPDFや文字を編集できるPowerPoint(.pptx)にしたいとき、docx・pptx・xlsx を Word・PowerPoint・Excel 本体で PDF にして見た目を確かめたいときに使うスキル。pandocを直接使わず、必ずこのスキルのスクリプトを経由する。Office を AppleScript で操作するときのサンドボックスの落とし穴（許可ダイアログ）の対処もここにある。
+description: 「Wordにして」「PDFにして」「印刷用に整形して」「PowerPointにして」。mdをdocx・PDFに、スライドHTMLをPDF・pptxに変換し、Office本体でPDFにして見た目を確かめる。pandocを直接使わず、必ずこのスクリプトを通す。
 ---
 
 # Markdown → Word / PDF 変換

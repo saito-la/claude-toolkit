@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -153,6 +154,70 @@ class Cleanup(unittest.TestCase):
     def test_no_keyword_detection(self):
         self.assertIsNone(self.submit("セッション終了の処理と終了コード0を調べて"))
 
+    def finish(self, *args):
+        """作業場の中で wt-finish.sh を動かし、終了の印が置かれたかと出力を返す。Orca は動かさない。"""
+        home = self.main.parent
+        fake = home / "bin"
+        fake.mkdir(exist_ok=True)
+        (fake / "orca").write_text("#!/bin/sh" + chr(10) + "exit 1" + chr(10))
+        (fake / "orca").chmod(0o755)
+        for repo, cmd in ((self.main, ["init", "--bare", str(home / "origin.git")]),
+                          (self.main, ["remote", "add", "origin", str(home / "origin.git")]),
+                          (self.main, ["push", "origin", "HEAD:main"]), (self.main, ["fetch", "origin"])):
+            subprocess.run(["git", *cmd], cwd=repo, capture_output=True)
+        env = dict(os.environ, HOME=str(home), PATH=f"{fake}{os.pathsep}{os.environ['PATH']}")
+        r = subprocess.run([BASH, str(PJ / "wt-finish.sh"), *args], cwd=self.wt, env=env,
+                           capture_output=True, encoding="utf-8")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        mark = self.main / ".git/worktrees" / self.wt.name.replace(" ", "-") / "pj-ended"
+        return mark.exists() or (load_script(PJ / "wt-sweep.py").marked(self.wt)), r.stdout
+
+    def say_claude(self, prompt):
+        """Claude の会話での発言。宣言の記録が残ったかを返す。"""
+        hook = load_script(PJ.parents[2] / "hooks/pj-ended-reset.py")
+        with (patch.object(hook, "_monthly_report_selfheal"),
+              patch.object(Path, "home", return_value=self.main.parent),
+              patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.output)}),
+              patch("sys.stdin", io.StringIO(json.dumps({"prompt": prompt}))),
+              patch.object(hook, "subprocess", wraps=subprocess) as proc):
+            proc.run = subprocess.run
+            proc.Popen.return_value = None
+            hook.main()
+        sweep = load_script(PJ / "wt-sweep.py")
+        return sweep.request(sweep.git_dir(self.wt)) is not None
+
+    def test_close_needs_declaration(self):
+        ended, out = self.finish()
+        self.assertFalse(ended)
+        self.assertIn("終了の宣言の記録が無い", out)
+        self.assertTrue(self.say_claude("送信したので確認して。セッション終了"))
+        self.assertFalse(self.finish("--keep")[0])
+        self.assertFalse(self.say_claude("続けて"))
+        self.assertFalse(self.finish()[0])
+        self.assertTrue(self.say_claude("セッション終了"))
+        self.assertTrue(self.say_claude("<task-notification>終わった</task-notification>"))
+        self.assertTrue(self.finish()[0])
+
+    def test_close_by_other_words_or_own_workspace(self):
+        self.assertTrue(self.finish("--declared", "はい")[0])
+        self.assertFalse(self.say_claude("続けて"))
+        self.assertTrue(self.finish("--own")[0])
+        log = (self.main.parent / ".cache/pj/wt-cleanup.log").read_text(encoding="utf-8")
+        self.assertIn("本人の発言「はい」", log)
+        self.assertIn("AIが自分で開いた作業場", log)
+
+    def test_declaration_words(self):
+        hook = load_script(PJ.parents[2] / "hooks/pj-ended-reset.py")
+        for text in ("セッション終了", "セッションを終わります", "session終了", "session 終了", "finish session", "終了します。",
+                     "けして。セッション終了", "セッション終了。すぐに見つかるようにまとめておいて。", "セッション終了済みです",
+                     "全て終えたら、セッション終了。", "こちらのセッションは終了して。", "一旦セッション終了します", "閉じて"):
+            self.assertTrue(hook.declared(text), text)
+        for text in ("セッション終了の処理と終了コード0を調べて", "「セッション終了」と打つまで待って", "続けて", "はい",
+                     "セッションを終了しないで", "セッション終了後に何が起きますか", "セッションを終える前に確認したい",
+                     "この作業が終わったら知らせて", "台帳の行を閉じて", "セッション終了しますか",
+                     '<pasted_content id="a">セッション終了</pasted_content id="a"> これを読んで'):
+            self.assertFalse(hook.declared(text), text)
+
     def test_no_alert_for_older_error_or_working_agent(self):
         sweep, gd, stamp, w = self.pending()
         with patch.object(sweep, "run") as run, patch("sys.stdout", io.StringIO()):
@@ -234,6 +299,7 @@ class Removal(unittest.TestCase):
         self.sweep.WS_ROOT = self.root / "orca/workspaces"
         self.sweep.LOG = self.root / "cleanup.log"
         self.gd = self.sweep.git_dir(self.wt)
+        self.last = int(time.time() * 1000)
         (self.gd / "pj-ended").touch()
 
     def git(self, *args):
@@ -289,6 +355,105 @@ class Removal(unittest.TestCase):
         _, n, _ = self.go("", only=False)
         self.assertEqual(n, 1)
         self.assertFalse(self.wt.exists())
+
+    def stale(self, *argv, days=8, **w):
+        """印の無い作業場を1回点検し、（Orca への変更, 出力）を返す。"""
+        (self.gd / "pj-ended").unlink(missing_ok=True)
+        last = self.last - days * 86_400_000
+        w = dict(path=str(self.wt), hostId="local", workspaceKind="git", workspaceStatus="in-progress",
+                 lastActivityAt=last) | w
+        real, calls = self.sweep.run, []
+
+        def run(args, **kw):
+            if args[0] == "orca":
+                calls.append(args[1:])
+                return 0, ""
+            return real([BASH, *args[1:]] if args[0] == "bash" else args, **kw)
+
+        with (patch.object(self.sweep, "run", run), patch.object(self.sweep, "find_orca", return_value="orca"),
+              patch.object(self.sweep, "worktrees", return_value=[w]), patch("sys.argv", ["sweep", *argv]),
+              patch("sys.stdout", new_callable=io.StringIO) as out):
+            self.sweep.main()
+        self.assertTrue(self.wt.exists())
+        self.assertTrue(all(x[:2] == ["worktree", "set"] for x in calls), calls)  # 閉じる・消す操作は呼ばない
+        return calls, out.getvalue()
+
+    def ai(self, *argv, hours=25, **w):
+        """Orca で開いた記録の無い作業場を1回点検し、（作業場が残ったか, rm の回数, 出力）を返す。"""
+        (self.gd / "pj-ended").unlink(missing_ok=True)
+        at = time.time() - hours * 3600
+        os.utime(self.gd / "logs/HEAD", (at, at))
+        (self.root / "plan").write_text("")
+        w = dict(path=str(self.wt), hostId="local", workspaceKind="git", lastActivityAt=int(at * 1000), agents=[],
+                 liveTerminalCount=0) | w
+        other = dict(path=str(self.main), isMainWorktree=False, createdAt=w.pop("other", 1))
+        real, rm = self.sweep.run, []
+
+        def run(args, **kw):
+            if args[0] == "orca":
+                rm.extend([1] if args[1:3] == ["worktree", "rm"] else [])
+                args = [sys.executable, "-X", "utf8", str(self.root / "fake.py"), *args[1:]]
+            return real([BASH, *args[1:]] if args[0] == "bash" else args, **kw)
+
+        with (patch.object(self.sweep, "run", run), patch.object(self.sweep, "find_orca", return_value="orca"),
+              patch.object(self.sweep, "worktrees", return_value=[w, other]), patch.object(self.sweep.time, "sleep"),
+              patch("sys.argv", ["sweep", *argv]), patch("sys.stdout", new_callable=io.StringIO) as out):
+            self.sweep.main()
+        return self.wt.exists(), len(rm), out.getvalue()
+
+    def test_ai_made_is_removed_when_done(self):
+        self.assertEqual(self.ai("--dry-run")[:2], (True, 0))
+        self.assertEqual(self.ai()[:2], (False, 1))
+
+    def test_ai_made_in_use_or_unfinished_is_kept(self):
+        for w in (dict(hours=1), dict(liveTerminalCount=1), dict(agents=[dict(state="done")]), dict(isPinned=True)):
+            with self.subTest(w):
+                self.assertEqual(self.ai(**w)[:2], (True, 0))
+        (self.wt / "new.txt").touch()
+        self.assertEqual(self.ai()[:2], (True, 0))
+        self.assertFalse((self.gd / "pj-ended").exists())
+
+    def test_opened_by_person_is_never_treated_as_ai_made(self):
+        for w in (dict(createdAt=1), dict(creatorProvenance=dict(kind="host")), dict(other=None)):
+            with self.subTest(w):
+                self.assertEqual(self.ai(hours=9999, **w)[:2], (True, 0))
+
+    def test_stale_is_flagged_once_and_never_closed(self):
+        calls, out = self.stale("--dry-run")
+        self.assertEqual(calls, [])
+        self.assertIn("放置", out)
+        calls, _ = self.stale()
+        self.assertEqual(len(calls), 1)
+        self.assertIn("in-review", calls[0])
+        self.assertIn("--unread", calls[0])
+        self.assertIn("残すものは無い", calls[0][calls[0].index("--comment") + 1])
+        self.assertEqual(self.stale(workspaceStatus="in-review")[0], [])
+        self.assertIn("放置", self.stale("--dry-run", workspaceStatus="in-review")[1])
+
+    def test_stale_reports_what_remains(self):
+        (self.wt / "new.txt").touch()
+        self.assertIn("未コミットの変更がある", self.stale()[1])
+
+    def test_stale_reason_survives_failed_fetch(self):
+        self.git("remote", "set-url", "origin", str(self.root / "missing.git"))
+        self.assertIn("残すものは無い", self.stale()[1])
+        (self.gd / "pj-ended").touch()  # 消すほうは、最新を確かめられなければ残す
+        self.assertIn("最新状態を確認できない", self.go("")[0])
+        self.assertTrue(self.wt.exists())
+
+    def test_stale_is_cleared_when_work_resumes(self):
+        self.stale()
+        calls, _ = self.stale(days=0, workspaceStatus="in-review", comment=self.sweep.STALE_NOTE + "x")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("in-progress", calls[0])
+        self.assertEqual(calls[0][calls[0].index("--comment") + 1], "")
+        self.assertFalse((self.gd / "pj-stale").exists())
+
+    def test_stale_leaves_others_alone(self):
+        for w in (dict(days=6), dict(isPinned=True), dict(agents=[dict(state="working")]), dict(lastActivityAt=0)):
+            with self.subTest(w):
+                self.assertEqual(self.stale(**w), ([], ""))
+        self.assertNotIn("--comment", self.stale(comment="自分で書いたメモ")[0][0])
 
     def test_gives_up_after_retries(self):
         _, n, _ = self.go("refuse " * 9)

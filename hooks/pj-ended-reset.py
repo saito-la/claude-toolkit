@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # hook-events: UserPromptSubmit  （settings.json に要る登録。drift-check が照合する。書式は hooks/README.md「登録」）
 # hook-agents: claude codex agy  （動かすエージェント。agent-hook.py が読む。書式は hooks/README.md「複数のエージェントでのフック」）
-"""終了を宣言した作業場で人がまた発言したら、終了の印を消す。
+"""人の発言のたびに、終了の宣言を記録し直し、前の終了の印を消す。
 
 wt-finish.sh は、終了の手順で統合した worktree の git-dir に印 `pj-ended` を置き、wt-sweep.py は印のある
 作業場だけを閉じて消す（skills/pj/README.md「4. Orca で開く」）。終了の後に会話が続いたら、その作業場は
 もう終わっていないので、ここで印を消し、Orca のボードの状態も「進行中」に戻す。
 
-Codexの単独の終了指示は通信切断に備えて別に記録する。依頼だけでは決して閉じない。Orca への書き込みは
+発言に終了の宣言（DECLARED）があれば、git-dir の `pj-end-requested` に受付時刻を残す。wt-finish.sh は、この記録が
+無ければ終了の印を置かない（決まりは conventions/session-lifecycle.md）。記録だけでは統合も削除もしない。宣言の無い
+発言が来れば消す。Codex では、通信切断で終了の処理が届かなかったときに気づくための監視も起動する。Orca への書き込みは
 待たずに切り離す。どこで失敗しても発言は止めない（常に終了コード 0）。印を消せなかったときは
 wt-cleanup.log に1行残す（残った印で、続いている作業場が閉じられうるため）。git の出力は UTF-8 として読む。
 
@@ -16,12 +18,30 @@ wt-cleanup.log に1行残す（残った印で、続いている作業場が閉�
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
+
+
+# 終了の宣言。「セッション終了の処理を調べて」「「セッション終了」と打つまで」のように、宣言でなく話題にしているものは除く。
+# 閉じるのは、これに加えてエージェントが終了の手順を行ったときだけなので、言い回しは広めに拾う
+DECLARED = re.compile(
+    r"(?:セッション|session)\s*[はをも]?\s*(?:終了|終わり|終わって|終え|閉じ|クローズ)"
+    r"(?!る?(?:の|後|時|前|と|か|まで|コード|条件|手順|処理|宣言)|し(?:たら|ない|なく|ていない|てない|ます?か)|[」』`\"'])"
+    r"|\b(?:finish|end|close) (?:the |this )?session\b", re.I)
+SHORT = {"終了", "終了します", "終了して", "終了してください", "終わります", "終えます", "閉じて", "閉じてください"}
+PASTED = re.compile(r"<pasted_content.*?</pasted_content[^>]*>", re.S)
+# 裏の処理の完了などの知らせ。人の発言ではないので、宣言も印も変えない
+NOTICE = ("<task-notification", "[SYSTEM NOTIFICATION", "<agent-message")
+
+
+def declared(prompt):
+    text = PASTED.sub("", prompt).strip()
+    return text.rstrip("。.！!") in SHORT or bool(DECLARED.search(text))
 
 
 def _monthly_report_selfheal():
@@ -56,6 +76,9 @@ def main():
         data = json.load(sys.stdin)
     except (ValueError, OSError):
         data = {}
+    prompt = data.get("prompt") or ""
+    if prompt.lstrip().startswith(NOTICE):
+        return
     cwd = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
     try:
         gd = subprocess.run(["git", "-C", cwd, "rev-parse", "--absolute-git-dir", "--show-toplevel"],
@@ -72,18 +95,15 @@ def main():
         if resume:
             mark.unlink(missing_ok=True)
             pending.unlink(missing_ok=True)
-        root = Path.home() / "orca" / "workspaces"
-        if (data.get("agent") == "codex" and root in Path(gd[1]).parents
-                and (data.get("prompt") or "").strip().rstrip("。") in {
-                    "セッション終了", "セッションを終了", "セッション終了します",
-                    "セッションを終了します", "セッションを終わります", "セッションを終えます",
-                    "終了します", "終えます"}):
-            stamp = str(time.time_ns())
+        orca_ws = Path.home() / "orca" / "workspaces" in Path(gd[1]).parents
+        stamp = str(time.time_ns())
+        if (orca_ws or "/.claude/worktrees/" in Path(gd[1]).as_posix()) and declared(prompt):
             pending.write_text(stamp, encoding="ascii")
-            script = Path(__file__).resolve().parents[1] / "skills/pj/scripts/wt-sweep.py"
-            subprocess.Popen([sys.executable, str(script), "--watch-request", gd[1], stamp],
-                             cwd=str(Path.home()), start_new_session=True, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if data.get("agent") == "codex" and orca_ws:
+                script = Path(__file__).resolve().parents[1] / "skills/pj/scripts/wt-sweep.py"
+                subprocess.Popen([sys.executable, str(script), "--watch-request", gd[1], stamp],
+                                 cwd=str(Path.home()), start_new_session=True, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as e:
         note(gd[1], f"発言のフック：終了の印の更新か監視の起動に失敗（{e}）")
         return

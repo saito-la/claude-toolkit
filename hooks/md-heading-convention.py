@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# hook-events: PostToolUse[Write|Edit]  （settings.json に要る登録。drift-check が照合する。書式は hooks/README.md「登録」）
+# hook-events: PostToolUse[Write|Edit|Bash]  （settings.json に要る登録。drift-check が照合する。書式は hooks/README.md「登録」）
 # hook-agents: claude codex agy  （動かすエージェント。agent-hook.py が読む。書式は hooks/README.md「複数のエージェントでのフック」）
 """PostToolUse hook: enforce living-doc heading convention on .md files.
 
@@ -13,16 +13,90 @@ If any heading offends, prints the offending headings to stderr and exits 2 so
 Claude receives the feedback and self-corrects. Otherwise exits 0 silently.
 
 Convention 正本: ~/.claude/conventions/living-doc-structure.md
+
+書いた行の、和文と半角英数の間の空白（「CDISC 標準」）は、知らせずに除く（規則は instructions/principles.md）。毎回読む
+指示にあっても、Claude が 2026-12 に書いた md の7割に残っていたため。正誤が一意に決まるので、直させずに直す。触るのは
+その呼び出しで書いた行だけ。シェル（Bash）で書いた md も、コマンドの中に行の全体があるものは同じように直す
+（12月に足された md の半分以上は、Write でなくシェルなどで書かれていた）。見出しの検査はシェルでは行わない。コード・URL・パス・ファイル名・引用（「」・『』・"" の中と > の行）・frontmatter は変えない。
+既にある文書の見出しは、リンクの宛先が変わるので変えない。
 """
 import sys
 import json
+import os
 import re
+import time
+
+
+JA = "[ぁ-んァ-ヶー々一-龥]"
+KEEP = re.compile(r"""`+[^`]*`+|\]\([^)]*\)|<[^>]*>|「[^」]*」|『[^』]*』|"[^"]*"|“[^”]*”|\S*[/\\@]\S*|\S+\.[A-Za-z][A-Za-z0-9]{1,4}(?![A-Za-z0-9])""")
+GAP = re.compile(rf"(?<={JA}) (?=[A-Za-z0-9])|(?<=[A-Za-z0-9]) (?={JA})")
+
+
+def close_gaps(content, written, new_file):
+    """content のうち written にある行から、和文と半角英数の間の空白を除く。直した文面と、除いた数を返す。"""
+    out, count, fence, front = [], 0, False, content.startswith("---\n")
+    for n, line in enumerate(content.split("\n")):
+        if front:
+            front = not (n and line == "---")
+        elif re.match(r"\s*(`{3,}|~{3,})", line):
+            fence = not fence
+        elif (not fence and line in written and not line.lstrip().startswith(">")
+              and (new_file or not re.match(r"#{1,6} ", line))):
+            kept = [m.span() for m in KEEP.finditer(line)]
+            cut = [m.start() for m in GAP.finditer(line)
+                   if not any(a <= m.start() + d < b for a, b in kept for d in (-1, 0, 1))]
+            line = "".join(c for i, c in enumerate(line) if i not in cut)
+            count += len(cut)
+        out.append(line)
+    return "\n".join(out), count
+
+
+def fix_gaps(fp, content, tool_input, tool_response):
+    """書いた行だけを直して保存する。直した文面を返す。読み書きに失敗したら何もしない。"""
+    before = tool_response.get("originalFile")
+    if "content" in tool_input:
+        written = set(tool_input["content"].split("\n")) - set((before or "").split("\n"))
+    else:
+        written = set((tool_input.get("new_string") or "").split("\n")) - set((tool_input.get("old_string") or "").split("\n"))
+        # 行の途中だけの置き換えは、その行の全体を書いたとはみなさない
+    fixed, count = close_gaps(content, written, "content" in tool_input and not before)
+    if count:
+        try:
+            with open(fp, "w", encoding="utf-8", newline="") as fh:
+                fh.write(fixed)
+        except OSError:
+            return content
+    return fixed
+
+
+def fix_shell(data):
+    """シェルのコマンドが今書いた md を直す。コマンドの中に全体がある行だけを、書いた行とみなす。"""
+    command = str((data.get("tool_input") or {}).get("command") or "")
+    if ".md" not in command or "\n" not in command:
+        return
+    written = set(command.split("\n"))
+    for name in set(re.findall(r"""[^\s"'`<>|;&()=]+\.md\b""", command)):
+        path = os.path.join(data.get("cwd") or os.getcwd(), os.path.expanduser(name))
+        try:
+            if time.time() - os.path.getmtime(path) > 30:
+                continue
+            with open(path, encoding="utf-8", newline="") as fh:
+                content = fh.read()
+            fixed, count = close_gaps(content, written, False)
+            if count and "\r" not in content:
+                with open(path, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(fixed)
+        except (OSError, UnicodeError):
+            continue
 
 
 def main() -> int:
     try:
         data = json.load(sys.stdin)
     except Exception:
+        return 0
+    if data.get("tool_name") == "Bash":
+        fix_shell(data)
         return 0
 
     tool_input = data.get("tool_input") or {}
@@ -42,10 +116,12 @@ def main() -> int:
 
     content = ""
     try:
-        with open(fp, encoding="utf-8") as fh:
+        with open(fp, encoding="utf-8", newline="") as fh:
             content = fh.read()
+        if "\r" not in content:
+            content = fix_gaps(fp, content, tool_input, tool_response)
     except Exception:
-        content = tool_input.get("content", "") or ""
+        content = content or tool_input.get("content", "") or ""
     if not content:
         return 0
 

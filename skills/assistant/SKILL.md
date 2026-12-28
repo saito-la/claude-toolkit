@@ -1,6 +1,6 @@
 ---
 name: assistant
-description: 秘書の仕組み（台帳・予定表・Gmail・作業用の Google ドキュメントから、その日にやることを優先順に並べた today.md を作る）のインスタンスで、「init」（朝の一式）・「update」「updateして」（日中の today.md の作り直し）と言われたときに使う。assistant.json のあるフォルダ（インスタンス）のセッションでだけ動き、ほかのフォルダでは何もしない。秘書の仕組みを新しく導入したい・設定を変えたいときにも使う。
+description: 「init」「update」「updateして」。秘書の仕組み（その日にやることを並べた today.md を作る）を動かす。assistant.json のあるフォルダのセッションでだけ動く。仕組みの導入・設定の変更にも使う。
 ---
 
 # assistant

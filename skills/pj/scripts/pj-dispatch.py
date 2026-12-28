@@ -25,6 +25,7 @@ ORCA_WS = HOME + '/orca/workspaces/'
 PJ_DIR = Path(__file__).resolve().parent.as_posix()
 PJ_ORCA = PJ_DIR + '/pj-orca.sh'
 JST = timezone(timedelta(hours=9))
+DELIVERY_WAIT = 10  # 伝言が相手の端末に出るのを待つ秒数
 
 
 def norm(path):
@@ -72,6 +73,18 @@ def claude_homes():
         # 動いている会話は起動したアカウントの設定からしか見えないので、別のアカウントの分も数える。
         roots.extend((Path(HOME) / 'Library/Application Support/orca/claude-profiles').glob('*/home'))
     return sorted({root.resolve() for root in roots if root.is_dir()})
+
+
+def claude_live():
+    """動いているClaudeの会話のIDと、いまの作業フォルダ（分からなければ空）。別の作業場で開き直した会話は、
+    記録の最初のcwdと違う場所にいる。"""
+    live = {}
+    for home in claude_homes():
+        proc = subprocess.run([shutil.which('claude'), 'agents', '--json'], capture_output=True,
+                              encoding='utf-8', check=True, timeout=20,
+                              env=dict(os.environ, CLAUDE_CONFIG_DIR=str(home)))
+        live.update((x['sessionId'], norm(x.get('cwd') or '')) for x in json.loads(proc.stdout) if x.get('sessionId'))
+    return live
 
 
 def ts(s):
@@ -415,7 +428,10 @@ def history(agent, days):
                 if stamp < cutoff:
                     continue
                 uris = json.loads(cwd) if cwd.startswith('[') else [cwd]
-                if len(uris) != 1 or not (uris[0].startswith('file://') or os.path.isabs(uris[0])):
+                if len(uris) != 1:
+                    # 作業場所が複数か無い会話は、どの案件の続きか決められない。候補から外し、ほかの依頼は止めない。
+                    continue
+                if not (uris[0].startswith('file://') or os.path.isabs(uris[0])):
                     sys.exit('agyの作業場所を特定できないため停止')
                 cwd = unquote(urlparse(uris[0]).path) if uris[0].startswith('file://') else uris[0]
             yield sid, stamp, cwd, title, msg
@@ -470,12 +486,7 @@ def destination(row, dirs, active, agent):
     cwd = dirs[sid]
     hits = [(root, h, a) for root, h, a in active if cwd == root or cwd.startswith(root + '/')]
     if agent == 'claude':
-        running = set()
-        for home in claude_homes():
-            proc = subprocess.run([shutil.which('claude'), 'agents', '--json'], capture_output=True,
-                                  encoding='utf-8', check=True, timeout=20,
-                                  env=dict(os.environ, CLAUDE_CONFIG_DIR=str(home)))
-            running.update(x.get('sessionId') for x in json.loads(proc.stdout))
+        running = claude_live()
         if sid in running and not hits:
             sys.exit('ClaudeがOrca外で稼働中。追加起動しない')
     if not hits:
@@ -504,12 +515,46 @@ def destination(row, dirs, active, agent):
     return handle
 
 
+def shown_name(handle):
+    """端末のある作業場が一覧に出ている名前。人への案内はフォルダ名でなくこれを使う。"""
+    path = next((norm(t['worktreePath']) for t in orca_json('terminal', 'list').get('terminals') or []
+                 if t.get('handle') == handle), '')
+    return next((w['displayName'] for w in orca_json('worktree', 'list').get('worktrees') or []
+                 if w.get('displayName') and norm(w['path']) == path), os.path.basename(path) or handle)
+
+
+def undelivered(handle, receipt):
+    """Orcaは伝言を預かっても、相手の入力欄に書きかけの文があるときなどは端末に出さずに待たせる。
+    届いたかを確かめ、届いていなければ理由を返す。"""
+    try:
+        sent = json.loads(receipt).get('result') or {}
+    except ValueError:
+        sent = {}
+    mid = sent.get('messageId')
+    if not mid:
+        return '送信の控えを読めず、届いたか確認できない'
+    until = time.time() + DELIVERY_WAIT
+    while True:
+        rows = orca_json('orchestration', 'inbox', '--terminal', handle, '--limit', '20', '--full').get('messages')
+        if any(m.get('id') == mid and (m.get('delivered_at') or m.get('read')) for m in rows or []):
+            return ''
+        if time.time() > until:
+            if rows is None:
+                return '受信箱を読めず、届いたか確認できない'
+            return ' '.join(map(str, sent.get('warnings') or [])) or '相手が作業中か、Orcaが理由を返していない'
+        time.sleep(0.5)
+
+
 def deliver(handle, text):
+    held = ''
     if text:
-        subprocess.run([orca_bin(), 'orchestration', 'send', '--to', handle, '--type', 'handoff',
-                        '--subject', '同じ案件の追加依頼', '--body-file', '-', '--json'],
-                       input=text, encoding='utf-8', check=True, stdout=subprocess.DEVNULL)
+        r = subprocess.run([orca_bin(), 'orchestration', 'send', '--to', handle, '--type', 'handoff',
+                            '--subject', '同じ案件の追加依頼', '--body-file', '-', '--json'],
+                           input=text, encoding='utf-8', check=True, stdout=subprocess.PIPE)
+        held = undelivered(handle, r.stdout)
     subprocess.run([orca_bin(), 'terminal', 'switch', '--terminal', handle], capture_output=True)
+    state = ('未配達（伝言は預けてあるので送り直さない）：' + held if held else '配達済み') if text else ''
+    print(f'作業場「{shown_name(handle)}」{state}')
 
 
 def launch(agent, rel, sid, cwd, text, options):
@@ -550,6 +595,8 @@ def dispatch(args, query, rel, agent, text, reserve, policy):
                 pick = mine[0]
             elif mine or CONT_RE.search(query):
                 sys.exit('続きの会話を特定できないため停止')
+        # 開き直した会話は、いまいる作業場でも履歴と対応させる。履歴に無い会話は足さず、下で止める。
+        places = {k: v for k, v in claude_live().items() if v and k in dirs} if agent == 'claude' and active else {}
         if not pick:
             for root, handle, info in active:
                 prompt = info.get('prompt') or ''
@@ -559,9 +606,9 @@ def dispatch(args, query, rel, agent, text, reserve, policy):
                     print('受付済み', rel, agent, handle)
                     return
                 if (short(root) == rel or rel.startswith(short(root) + '/')) and not any(
-                        d == root or d.startswith(root + '/') for d in dirs.values()):
+                        d == root or d.startswith(root + '/') for d in (*dirs.values(), *places.values())):
                     sys.exit('稼働中の作業場に対応する履歴が未確定のため停止')
-    handle = destination(pick, dirs, active, agent) if pick else None
+    handle = destination(pick, {**dirs, **places}, active, agent) if pick else None
     sid = pick[0] if pick else None
     options = () if sid else policy.launch_options(args, rel, agent, query)
     print('再利用' if handle else '再開' if sid else '新規', rel, agent, handle or sid or '',

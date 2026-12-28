@@ -48,6 +48,7 @@ import { readMailFile } from './lib/mail-files.mjs';
 import { fetchHolidays } from './lib/holidays.mjs';
 import { judgeRule, loadMarks, MARKS_FILE, withRuleDefaults } from './notices.mjs';
 import { header, myAddresses, kindOf, isDraft, isSent } from './lib/gmail-kind.mjs';
+import { unmark } from './lib/ledger-row.mjs';
 import { readNote } from './lib/notes.mjs';
 
 // 台帳のパスは today.md の参照と pj リンクに使うので、Windows でも / で区切る
@@ -458,7 +459,7 @@ function ledgerGmailRows(paths) {
       if (!/^\s*- \[[ !]\]\s+/.test(raw)) return;
       for (const id of new Set([...raw.matchAll(GMAIL_ID_RE)].map((m) => m[1]))) {
         if (!rowsById.has(id)) rowsById.set(id, []);
-        rowsById.get(id).push({ path: relPath(PROJECTS, p), line: i + 1, text: raw.replace(/^\s*- \[[ !]\]\s+/, '').trim() });
+        rowsById.get(id).push({ path: relPath(PROJECTS, p), line: i + 1, text: unmark(raw.replace(/^\s*- \[[ !]\]\s+/, '')).trim() });
       }
     });
   }
@@ -614,7 +615,7 @@ function collectLedgers(today) {
       if (h) { section = h[2].trim(); return; }
       const m = raw.match(CFG.features.actionsOnly ? /^(\s*)- \[[ !]\]\s+(.+)$/ : /^(\s*)- \[ \]\s+(.+)$/);
       if (!m) return;
-      const text = m[2].trim();
+      const text = unmark(m[2]).trim();
       const tokens = dateTokensOf(text);
       // 位置を保ったまま伏せる（期限語と日付の距離を測るため）
       const masked = text.replace(NOT_DEADLINE_RE, (s) => '＿'.repeat(s.length));
@@ -697,7 +698,7 @@ function collectKeepInMind(today) {
           if (hh) { sec = hh[1].trim(); return; }
           const m = raw.match(/^\s*- \[( |!)\]\s+(.+)$/);
           if (!m || (section && sec !== section)) return;
-          const text = m[2].trim();
+          const text = unmark(m[2]).trim();
           const masked = text.replace(NOT_DEADLINE_RE, (x) => '＿'.repeat(x.length));
           const tokens = dateTokensOf(text);
           const deadline = DEADLINE_RE.test(masked) && tokens.length ? deadlinesOf(masked, tokens, today)[0] : null;

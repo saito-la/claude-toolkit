@@ -1,6 +1,6 @@
 ---
 name: markdown-to-gdocs
-description: markdownやdocxをテンプレート体裁のGoogle Docsとして共有ドライブ・Google ドライブに作成したいとき（「Google Docsにアップして」「共有ドライブにドキュメント化して」等）に使うスキル。mdのGoogle Docs化は必ずこのスキルの3段パイプラインを通す。パイプラインを通さずにdocxをDriveへ直接アップロード（`files.create`/`files.update`のmedia）すると体裁が崩れるので禁止。要事前セットアップ（自分のGoogle Cloud OAuthクライアント）。
+description: 「Google Docsにアップして」「共有ドライブにドキュメント化して」。mdやdocxを、テンプレートの体裁のGoogle Docsにする。docxをDriveへ直接上げると体裁が崩れるので、必ずこのスキルを通す。
 ---
 
 # Markdown → Google Docs 変換・アップロード・体裁適用
