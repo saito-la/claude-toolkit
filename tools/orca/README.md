@@ -57,6 +57,7 @@ pwsh -NoProfile -File <このフォルダ>/orca-install-windows.ps1
    - Hide sleeping（スリープ中を非表示）：オン
    - Except default branch（デフォルトのブランチを除く）：オフ。Hide sleeping をオンにしたときだけ、その下に字下げして出る
    - Hide default branch（デフォルトのブランチを非表示にする）：オン
+   - Hide bot workspaces：オフ。botの下に並ぶのは、動いているものと、止まっているもの2件までで、残りは「Show more」の中に畳まれる。オンにすると、畳まれた作業場がProjectsにも出ない
 
    この組み合わせでは、端末・ブラウザのタブ・エージェントのいずれかが開いている作業場だけが並び、登録したリポジトリの本体（デフォルトのブランチ）の行は常に隠れる。入れた直後は作業場が無いので、一覧は空になる（5 節の初めの作業場を作れば並ぶ）
 

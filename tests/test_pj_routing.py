@@ -42,7 +42,9 @@ if active == 'unknown':
 if active == 'desk':
     cwd = t['worktreePath'] = str(base / 'Projects/desk')
 r = {'status --json':dict(reachable=True), 'repo list':dict(repos=[dict(path=cwd)]),
-     'worktree list':dict(worktrees=[]),
+     'worktree list':dict(worktrees=[dict(path=cwd,displayName='書架の整理 · demo',isMainWorktree=True)]),
+     'orchestration send':dict(messageId='msg_1',warnings=['書きかけの文がある'] if os.environ.get('HELD') else None),
+     'orchestration inbox':dict(messages=[dict(id='msg_1',read=0,delivered_at=None if os.environ.get('HELD') else 'now')]),
      'worktree ps':dict(worktrees=[dict(path=cwd,agents=[a])] if active else []),
      'terminal list':dict(terminals=[t] if active else []),
      'worktree create':dict(worktree=dict(path=cwd))}.get(op, {})
@@ -145,11 +147,13 @@ class Routing(unittest.TestCase):
         orca = self.base / 'bin' / ('orca.py' if WIN else 'orca')
         orca.write_text(orca.read_text(encoding='utf-8').replace("dict(worktrees=[dict(path=cwd,agents=[a])] if active else [])",
             "dict(worktrees=[dict(path=cwd,worktreeId='folder:f1',bot='HELPER',botHome=True)])"),encoding='utf-8')
-        for name, query, want in [('HELPER','a',['--parent-worktree','folder:f1']), ('OTHER','b',['--no-parent']), ('','c',['--no-parent'])]:
+        # 会話の印が付かないよう独立で作り、親は後から付ける
+        for name, query, sets in [('OTHER','b',0), ('','c',0), ('HELPER','a',1)]:
             self.invoke('claude',query=QUERY.format('claude')+query,PJ_ORCA_PARENT=name)
-            args = self.calls('worktree create')[-1][1]
-            self.assertIn(' '.join(want),' '.join(args))
-            self.assertEqual(len([x for x in args if 'parent' in x]),1)
+            self.assertEqual([x for x in self.calls('worktree create')[-1][1] if 'parent' in x],['--no-parent'])
+            self.assertEqual(len(self.calls('worktree set')),sets)
+        args = self.calls('worktree set')[0][1]
+        self.assertEqual(args[args.index('--parent-worktree')+1],'folder:f1')
 
     @unittest.skipIf(WIN, '表示名は Mac だけで使う')
     def test_label_names_new_workspace(self):
@@ -260,6 +264,23 @@ class Routing(unittest.TestCase):
             self.assertIn(TASK,calls[-1][2])
             self.assertNotIn('起動して',calls[-1][2])
         self.assertFalse(self.calls('worktree create'))
+
+    def test_live_reports_delivery(self):
+        self.seed()
+        self.assertIn('作業場「書架の整理 · demo」配達済み', self.invoke('claude', LIVE='yes'))
+        source = self.go.read_text(encoding='utf-8')
+        self.go.write_text(source.replace('DELIVERY_WAIT = 10', 'DELIVERY_WAIT = 0'), encoding='utf-8')
+        out = self.invoke('claude', query=QUERY.format('claude') + '。', LIVE='yes', HELD='yes')
+        self.assertIn('未配達', out)
+        self.assertIn('書きかけの文がある', out)
+        self.assertEqual(len(self.calls('orchestration send')), 2)
+
+    @unittest.skipIf(WIN, 'Windowsは最上位でも端末で起動する')
+    def test_launch_tells_listed_name(self):
+        for target in ('demo', 'demo/Books'):
+            p = subprocess.run([BASH, self.pj/'pj-orca.sh', target], env=self.env, capture_output=True, encoding='utf-8')
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn('作業場「書架の整理 · demo」で起動', p.stdout + p.stderr)
 
     def test_live_but_asking(self):
         # 本人の返事を待っている会話に割り込まない。どちらの呼び名になるかはエージェントで違う
