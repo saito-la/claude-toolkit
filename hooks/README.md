@@ -106,7 +106,7 @@ python3 <claude-toolkit>/install.py      # webhook.env を置いたので、こ�
 
 ### 検査する内容
 
-`md-heading-convention.py` は `PostToolUse`（`Write|Edit`）で呼ぶ。書いたファイルが `.md` なら見出し行を走査し、`conventions/living-doc-structure.md` の規約に反するものを見つけると、該当する見出しを標準エラーに出して終了コード 2 で返す。Claude はその指摘を受けて自分で直す。
+`md-heading-convention.py`は`PostToolUse`（`Write|Edit|Bash`）で呼ぶ。書いた行の、和文と半角英数の間の空白は、知らせずに除く（変えない所はスクリプトの冒頭）。シェルで書いたmdも、コマンドの中に行の全体があれば直す。書いたファイルが `.md` なら見出し行を走査し、`conventions/living-doc-structure.md` の規約に反するものを見つけると、該当する見出しを標準エラーに出して終了コード 2 で返す。Claude はその指摘を受けて自分で直す。
 
 - 見出しの括弧書き（副題・確認日・「（案）」等）
 - ヘッジ語（たたき台・ドラフト・draft・暫定）
@@ -121,7 +121,7 @@ python3 <claude-toolkit>/install.py      # webhook.env を置いたので、こ�
 ```json
 "PostToolUse": [
   {
-    "matcher": "Write|Edit",
+    "matcher": "Write|Edit|Bash",
     "hooks": [
       {
         "type": "command",
