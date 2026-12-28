@@ -69,6 +69,15 @@ DEFAULT_PORT = 3000  # Box CLI の既定と同じ。既存の OAuth アプリに
 REFRESH_MARGIN = 300  # 失効の5分前に更新する
 
 
+HOW = """  box accounts                             設定済みのアカウント
+  box <アカウント> get files/<ID>          ファイルの情報（URL の file/<ID>）
+  box <アカウント> items <ID>              フォルダの中身（URL の folder/<ID>）
+  box <アカウント> download <ID> <保存先>  ファイルの保存
+  box <アカウント> get search --query query=<語>"""
+# npm の Box CLI のコマンド。同じ box の名前なので、その書き方で呼ばれることがある
+OLD_CLI = {"files", "folders", "search", "users", "collaborations", "shared-links", "metadata", "configure", "request"}
+
+
 def die(msg, code=1):
     print("box: " + msg, file=sys.stderr)
     sys.exit(code)
@@ -106,7 +115,7 @@ def load(account):
             with open(p, encoding="utf-8") as f:
                 return json.load(f)
         except FileNotFoundError:
-            die("アカウント %s の設定が無い（box login %s）" % (account, account))
+            die("アカウント %s の設定が無い。box accounts で名前を確かめる（足すときは box login %s）" % (account, account))
         except PermissionError:
             # Windows では、別のプロセスが置き換えている最中のファイルを開けないことがある
             if os.name != "nt" or i == 49:
@@ -326,7 +335,7 @@ def api_url(path, query):
 def check(st, data):
     if st >= 400:
         sys.stderr.write(data.decode("utf-8", "replace") + "\n")
-        die("HTTP %s" % st, 1)
+        die("HTTP %s" % st + ("。このアカウントから見えないだけのことがある。無いと決める前に box accounts の別のアカウントでも確かめる" if st in (403, 404) else ""), 1)
 
 
 # ---- コマンド -----------------------------------------------------------------
@@ -339,6 +348,7 @@ def cmd_accounts(_):
             c = load(name[:-5])
             state = "ログイン済み" if c.get("refresh_token") else "未ログイン"
             print("%s\t%s\t%s" % (name[:-5], c.get("login", "?"), state))
+    print("Box の URL は WebFetch ではログイン画面しか読めない。次で読む:\n" + HOW, file=sys.stderr)
 
 
 def cmd_login(a):
@@ -486,6 +496,8 @@ def cmd_download(a):
     with open(tmp, "wb") as f:
         f.write(data)
     replace(tmp, dest)
+    if dest.lower().endswith(".docx"):
+        print("box: 中身は pandoc -t markdown で読む", file=sys.stderr)
     print(dest)
 
 
@@ -668,6 +680,8 @@ def main(argv):
         p.add_argument("--no-browser", action="store_true")
         p.add_argument("--user", help="許可するユーザーのログイン名。省くと前回のログイン名。違うユーザーなら保存しない")
         return cmd_login(p.parse_args(argv[1:]))
+    if argv[0].split(":")[0] in OLD_CLI:
+        die("npm の Box CLI の書き方は使えない。アカウントを先に書く:\n" + HOW, 2)
     account, rest = argv[0], argv[1:]
     if not rest:
         die("コマンドが無い（box --help）", 2)
