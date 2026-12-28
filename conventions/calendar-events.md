@@ -1,7 +1,7 @@
 # Google Calendar の予定の作成
 
 作成日：2026-11-29
-改訂日：2026-12-15
+改訂日：2026-12-25
 
 Google Calendar に予定を作る・直すときの細目。「予定なしで作らない・勧めない」の1行だけは、予定を作らない会話でも効かせるため、毎回読む `instructions/tools.md`「予定表」に置く。
 
@@ -26,4 +26,6 @@ gcal-* MCP の `location` には裸のURLだけを入れる（「Zoom: URL」等
 
 ## 終日の予定
 
-終日の予定は既定で「予定なし」になるので、塞ぐべきもの（出張・休暇等）は作ったあと `transparency=opaque` にする。gcal-* MCP で指定できなければ Calendar API の `events.patch` で直す。
+終日の予定は、学会・出張・休暇など本人が不在の日にだけ作る。体調や食事の制限、期限、備忘、時刻の決まった用件は終日にしない（閲覧者に数日間の不在と読まれ、日程調整の候補から外される）。日ごとの制限や手順は文書にまとめて Apple Notes 等で読み、時刻のある用件はその時刻だけを予定にする。受診・服薬など健康の予定は `visibility=private` にする（MCP で指定できなければ `events.patch`）。
+
+終日の予定は既定で「予定なし」になるので、作ったあと `transparency=opaque` にする。gcal-* MCP で指定できなければ Calendar API の `events.patch` で直す。
