@@ -1,6 +1,6 @@
 ---
 name: notes-send
-description: まとめ・行程・チェックリストを Apple Notes のノートにして送る（iPhone で読む前提）。「Notesに送って」「メモに送って」「Apple Notes に入れて」と言われたとき、md を Notes に送るとき、Notes 側で直した内容を md に取り込むときに使う。確認を挟まずに送り、直しは同じノートへの上書きで行う。文字の大きさを指定して読み戻しで確かめる。
+description: 「Notesに送って」「メモに送って」「Apple Notes に入れて」。md を iPhone で読むノートにして確認を挟まずに送る。直しは同じノートへ上書きし、Notes 側の直しを md に取り込むときにも使う。
 ---
 
 # Apple Notes への送信手順
