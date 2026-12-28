@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
@@ -11,6 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("toolkit_install", ROOT / "install.py")
 MOD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MOD)
+
+
+class ShellTests(unittest.TestCase):
+    def test_no_wide_char_right_after_variable(self):
+        """macOSのbash 3.2は、$nameの直後の全角文字を変数名の続きと読む（guides/SHELL.md 1章）"""
+        bad = [f"{p.relative_to(ROOT)}:{n}" for p in ROOT.rglob("*.sh")
+               for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+               if not line.lstrip().startswith("#") and re.search(r"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7f]", line)]
+        self.assertEqual(bad, [])
 
 
 class AgyStatuslineTests(unittest.TestCase):

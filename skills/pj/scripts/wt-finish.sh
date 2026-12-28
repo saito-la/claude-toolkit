@@ -269,7 +269,7 @@ if ! (( dry_run )); then
     | while IFS=$'\t' read -r k p reason; do
         case "$k" in
           閉じた) say "  終了済みの作業場を閉じた: ${p/#$HOME/~}" ;;
-          未完了) say "  ほかの作業場の終了未完了: ${p/#$HOME/~}（$reason）" ;;
+          未完了) say "  ほかの作業場の終了未完了: ${p/#$HOME/~}（${reason}）" ;;
         esac
       done || true
 fi
