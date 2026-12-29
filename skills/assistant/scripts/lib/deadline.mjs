@@ -8,7 +8,7 @@
  */
 const dayOfPart = (s) => (s === '上旬' ? 10 : s === '中旬' ? 20 : null);
 const DATE_TOKEN_RES = [
-  [/(\d{4})-(\d{2})-(\d{2})/g, (m) => [+m[1], +m[2], +m[3]]],                          // 2026-07-31
+  [/(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/g, (m) => [+m[1], +m[2], +m[3]]],                  // 2026-07-31 / 2026-7-31
   [/(\d{4})\/(\d{1,2})\/(\d{1,2})/g, (m) => [+m[1], +m[2], +m[3]]],                    // 2026/7/31
   [/(?<!\d)(\d{4})-(1[0-2]|0?[1-9])(?!-?\d)(?:-?(上旬|中旬|下旬|中|末))?/g,               // 2026-11 / 2026-09中旬
     (m) => [+m[1], +m[2], dayOfPart(m[3])]],
@@ -68,8 +68,11 @@ function pick(masked, tokens, today) {
       // 「依頼 4/1・期限 4/5」のように同距離なら、区切りをまたがない日付を優先する。
       const gap = t.e <= ws ? masked.slice(t.e, ws) : masked.slice(we, t.s);
       const separated = /[・、。；]/.test(gap);
-      if (dist <= DEADLINE_REACH && (!best || dist < best.dist || (dist === best.dist && best.separated && !separated))) {
-        best = { ...t, dist, separated };
+      // 「…3/9。期限は 3/2」のように、近くても前の文にある日付より、同じ文の日付を採る
+      const apart = /。/.test(gap);
+      if (dist <= DEADLINE_REACH && (!best || (apart !== best.apart ? best.apart
+        : dist < best.dist || (dist === best.dist && best.separated && !separated)))) {
+        best = { ...t, dist, separated, apart };
       }
     }
     if (!best) continue;
