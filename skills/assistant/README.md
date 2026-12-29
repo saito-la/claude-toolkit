@@ -35,7 +35,6 @@
 - `assistant.json`：設定（4章）。これがあるフォルダをインスタンスとみなす
 - `today.md`：出力。git に入れるかはインスタンスが決める（人事など見せられない件名が混ざるなら入れない）
 - `data/`：収集結果と点検の控え（`candidates.json`・`evidence.json`・`today-refs.json`・`run-costs.csv`）、後半の工程の控え（`steps.json`）、無人の入口のロックと出力（`headless.lock`・`headless-claude.json`・`headless-update.json`）。`.gitignore` に入れる
-- `top-priority.md`：使い手が指定した最優先課題（任意）
 - `keep-in-mind.md`：意識しておく案件（任意。`docs/design.md`「意識しておく案件」）
 - `routine.json`：生活パターン（任意。無ければ 06:00〜23:00 を空きとする）
 - `conflict-rules.json`：予定の重なりの判定の設定（任意。無ければ重なりを見ない）。項目は `scripts/conflicts.mjs` の冒頭

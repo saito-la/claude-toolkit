@@ -12,7 +12,6 @@
  *   4. 台帳（action-items.md と <topic>_action_items.md）の未処理行。最後に変えてから（git の最後の commit。手元に変更があれば mtime）--ledger-days 日を過ぎた台帳は、
  *      期日（目安は除く）・「待ち：」・[!] の行を持つときだけ読む（止まっている台帳ほど見落とすため。stale・staleDays を付ける）
  *   5. 予定表（calendars）の当日分と先の分（空き時間・場所・直前直後の面会相手・予定の重なり）。複数あれば1つの並びにまとめる
- *   6. インスタンスの top-priority.md（使い手が指定した最優先課題。`## ` 節ごとに構造化する）
  *   7. Gmail の inbox（`in:inbox`。件名・差出人・snippet・リンク）
  *   8. Gmail の直近7日の送信済みと予約送信（1件ずつの完了確認の材料。docs/design.md）
  *   9. ファイルのメール（設定の mailFiles。lib/mail-files.mjs）の受信トレイと送信済み
@@ -270,47 +269,6 @@ function fetchNotes() {
     .split('\n').map((s) => s.trim()).filter(Boolean);
   if (lines[0] === NOTES_TITLE) lines.shift();
   return { found: true, lines };
-}
-
-// ── top-priority.md ─────────────────────────────────────
-const TOP_PRIORITY_PATH = INST.file('top-priority.md');
-
-/**
- * top-priority.md を `## ` 節ごとに構造化する。タスクの正本は各プロジェクトの
- * action-items.md のまま（docs/design.md「使い手が指定した最優先課題」）なので、内容の転記や
- * 「今日提示してよいか」の判定はしない。判定材料として hasCondition を立てるに留め、
- * 条件を満たすかどうかの判断は合成層（today.md 生成時のセッション）に委ねる。
- */
-function collectTopPriority() {
-  let raw;
-  try {
-    raw = readFileSync(TOP_PRIORITY_PATH, 'utf8');
-  } catch (e) {
-    warn(`top-priority.md を読めませんでした: ${String(e.message).slice(0, 100)}`);
-    return { found: false, sections: [] };
-  }
-  const lines = raw.split('\n');
-  const sections = [];
-  let cur = null;
-  for (const line of lines) {
-    const h2 = line.match(/^##\s+(.+)$/);
-    if (h2) {
-      cur = { title: h2[1].trim(), lines: [] };
-      sections.push(cur);
-      continue;
-    }
-    if (cur) cur.lines.push(line);
-  }
-  const parsed = sections.map((s) => {
-    const body = s.lines.join('\n').trim();
-    return {
-      title: s.title,
-      body,
-      hasCondition: /条件/.test(body),
-      commands: [...body.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1].trim()),
-    };
-  });
-  return { found: true, path: relative(INST.dir, TOP_PRIORITY_PATH), sections: parsed };
 }
 
 // ── Gmail inbox ──────────────────────────────────────────
@@ -1104,7 +1062,6 @@ function collectPlan() {
   return { found: lines.length > 0, date: today, lines };
 }
 const { ledgers, overdue, dueSoon, aims, staleSkipped, staleList, scanned } = collectLedgers(today);
-const topPriority = collectTopPriority();
 const keepInMind = collectKeepInMind(today);
 if (!CALENDARS.length) warn('予定表の設定（calendars）が無いため、予定・空き時間・予定の重なりを出していません');
 if (!CFG.gmail) warn('Gmail の設定（gmail）が無いため、inbox・送信済み・返事待ちの返事を見ていません');
@@ -1212,7 +1169,6 @@ const result = {
     plan: collectPlan(),
   },
   notes,
-  topPriority,
   keepInMind,
   ledgers: { thresholdDays: LEDGER_DAYS, scanned, staleSkipped, stale: staleList, active: ledgers.length, overdue, upcoming: dueSoon, aims, ballReturned: ballReturned.items, files: ledgers },
   gmail,
@@ -1252,7 +1208,6 @@ if (STDOUT) {
   console.log(`   ${vpad(`${DOC} 起点`, 12)}: ${recent.dateHeading}${recent.isToday ? '' : '（当日の見出しが無いため直近へフォールバック）'} / 当日分 ${todayBlocks} ブロック`);
   if (CFG.features.appleNotes) console.log(`   Apple Notes : ${notes.found ? `${notes.lines.length} 行` : '未設置'}`);
   console.log(`   Plan        : ${result.kyo.plan.found ? `${result.kyo.plan.lines.length} 行（使い手が朝に書いた今日の並び。今日着手する節に原文のまま置く）` : 'なし'}`);
-  console.log(`   最優先課題  : ${topPriority.found ? `${topPriority.sections.length} 節` : '未読み取り'}`);
   if (CFG.features.fitToday) console.log('   最初の表示: ' + capacity.assignableMinutes + '分。作業稿には候補を残し、今日着手が必要な行に【本日必須】を付ける');
   else console.log(`   業務量の上限: 約 ${Math.round(capacity.assignableMinutes / 6) / 10} 時間（${capacity.days} 日分。今日の残りの空き ${capacity.freeMinutes} 分＋1日 ${capacity.dayMinutes} 分×${capacity.days - 1}。今日の連続最大 ${capacity.longestMinutes} 分）。「やること」の見積の合計をこれに収める`);
   console.log(`   意識する案件: ${keepInMind.found ? `${keepInMind.items.length} 件（次の一手が無い ${keepInMind.items.filter((k) => k.ledgers.every((l) => !l.next)).length}・${KEEP_IDLE_DAYS}日以上止まっている ${keepInMind.items.filter((k) => k.ledgers.every((l) => l.idle)).length}）。「やること」の直下の節に優先順で出す` : 'なし'}`);

@@ -133,9 +133,9 @@ test('済んだ・不要は翌日も戻さず、台帳の行を直すまで反�
 });
 
 test('AI に頼んだ用件は、処理中・片付いた・止まったで置き場を変え、頼んだ時点の操作として取り消す', () => {
-  const data = sample({ extra: '【最優先】' });
+  const data = sample({ extra: '【本日必須】' });
   const item = data.items[0], open = () => new Set(item.keys);
-  const ask = { key: 'q', op: 'errand', id: item.id, day, news: ['aaa'], urgent: false, text: '議題に載せて' };
+  const ask = { key: 'q', op: 'errand', id: item.id, day, news: ['aaa'], urgent: true, text: '議題に載せて' };
   const end = state => ({ key: 'r', op: 'errand-end', target: 'q', day, state });
   const running = project(data, [ask], day, open);
   assert.deepEqual([running.items[0].errand.state, running.items[0].now, running.undo], ['running', false, undefined]);

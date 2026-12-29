@@ -12,7 +12,7 @@
  * 見立ては朝の時点の情報で決めたものを比べるので、record は既にある日の控えを書き換えない（update で today.md を直しても控えは動かない。--force のときだけ）。
  * 実績は機械で読める痕跡だけを使い、使い手に聞かない：閉じた台帳の行（data/closed.csv。close-items.mjs が書く）、送信済み
  * （data/candidates.json の sent）、プロジェクトの commit（使い手の著者名）、やったことの控え（data/done-YYYYMMDD.txt。doc-done.mjs が書く）、
- * セッションの記録（設定の sessions.command）。使い手が「今日着手する」の節を書いた日は、それを正解データとして最優先に使う。
+ * セッションの記録（設定の sessions.command）。使い手が「今日着手する」の節を書いた日は、それを正解データとしてほかより先に使う。
  */
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'fs';
 import { execFileSync, execSync } from 'child_process';
@@ -71,10 +71,6 @@ function signals() {
   const out = [];
   const say = (s) => out.push(s);
   say(`見立ての根拠に使う入力（${today}。理由の種類は ${REASON_KINDS.join('・')}）`);
-
-  const tp = cand.topPriority;
-  say(`\n[最優先] ${tp?.found ? `${tp.sections.length} 節` : 'なし'}`);
-  for (const s of tp?.sections || []) say(`  - ${s.title || s.heading || '(題名なし)'}${s.hasCondition ? '（条件付き。今日満たすか確かめる）' : ''}`);
 
   const due = (cand.ledgers?.upcoming || []).filter((u) => u.deadline?.kind !== 'self' && u.deadline.ymd <= near);
   say(`\n[締切] 今日・明日が期日の行 ${due.length} 件`);

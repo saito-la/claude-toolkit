@@ -5,7 +5,7 @@
  *   node <エンジン>/scripts/check-today.mjs [today.md] [--fix]   # インスタンスのフォルダで実行する
  *
  * 手順の正本は ../docs/design.md「1件ずつの完了確認」。ここはその機械で拾える部分だけを受け持つ。
- *   1. 「やること」「2分で済むこと」の各項目に出所（台帳のパスと行、Gmail・Outlook のメールのリンク、作業用の文書、時刻、top-priority.md）があるか。
+ *   1. 「やること」「2分で済むこと」の各項目に出所（台帳のパスと行、Gmail・Outlook のメールのリンク、作業用の文書、時刻）があるか。
  *      出所の無い項目は、済んだかどうかを誰も確かめられない
  *   2. 「`<台帳>` N行」の参照先が、今も未処理の行（`- [ ]`・`- [!]`）か。閉じた・消えた・ずれた行を拾う
  *   3. Gmail のリンクを付けた項目について、リンク先より後に同じスレッドで使い手が送った通（👍 などのリアクションと
@@ -69,7 +69,7 @@ const flag = (it, msg) => problems.push(`  ${it.line}行（${it.section}）: ${m
 const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // ファイルのメール（設定の mailFiles。Outlook の画面から書き出したもの）の各通の link も出所に数える。
 // 2026-11-12、005 の init で、当時の design.md「Gmail inbox の節」どおり Outlook の通に link だけを添えた項目が「出所が無い」で止まった
-const SOURCE = new RegExp(`pj:\\/\\/open|‹[^›]+›|action-items\\.md|\`[^\`]+\\.md\`|#all\\/[0-9a-f]+|#drafts\\?compose=[0-9a-f]+|outlook\\.office(?:365)?\\.com\\/mail\\/|${esc(INST.cfg.workDoc.name)}|top-priority\\.md|\\d{1,2}:\\d{2}`);
+const SOURCE = new RegExp(`pj:\\/\\/open|‹[^›]+›|action-items\\.md|\`[^\`]+\\.md\`|#all\\/[0-9a-f]+|#drafts\\?compose=[0-9a-f]+|outlook\\.office(?:365)?\\.com\\/mail\\/|${esc(INST.cfg.workDoc.name)}|\\d{1,2}:\\d{2}`);
 for (const it of items.filter((x) => TODO_SECTIONS.includes(x.section))) {
   if (!SOURCE.test(it.text)) flag(it, `出所が無い。台帳のパスと行、メールのリンク、${INST.cfg.workDoc.name} のいずれかを添える`);
 }
@@ -258,7 +258,7 @@ try {
 } catch (e) { alerts.push('期限の漏れを点検できない ' + e.message); }
 
 // 6. 業務量（docs/design.md「業務量」）。「やること」の各項目の見積（項目名の行の「約30分」「約1時間30分」）の合計が、
-//    載せる量の上限（candidates.json の capacity。2日分）に収まっているか。【期限超過】【最優先】は外せないので、
+//    載せる量の上限（candidates.json の capacity。2日分）に収まっているか。【期限超過】は外せないので、
 //    それだけで超えるなら注意に留める
 // 7. 意識しておく案件（docs/design.md「意識しておく案件」）。節が「やること」の直下にあり、keep-in-mind.md の全案件が載っているか
 try {
@@ -275,11 +275,11 @@ try {
     const m = minutesOf(it.text);
     if (m == null) { flag(it, '見積が無い。項目名の行に「約30分」「約1時間30分」の形で所要時間を書く'); continue; }
     sum += m;
-    if (/【期限超過】|【最優先】/.test(it.text)) forced += m;
+    if (it.text.includes('【期限超過】')) forced += m;
   }
   if (!INST.cfg.features.fitToday && cap != null && sum > cap) {
     const msg = `  「やること」「2分で済むこと」の見積の合計 ${sum} 分が上限 ${cap} 分（${cand.capacity.days} 日分）を超えている`;
-    if (forced >= cap) console.log(`ℹ${msg}（【期限超過】【最優先】だけで ${forced} 分。外す相談・期日の交渉を「やること」に入れる）`);
+    if (forced >= cap) console.log(`ℹ${msg}（【期限超過】だけで ${forced} 分。外す相談・期日の交渉を「やること」に入れる）`);
     else problems.push(`${msg}。優先度の低い項目を外す（外した項目は台帳に残る）`);
   }
   const keep = cand.keepInMind;

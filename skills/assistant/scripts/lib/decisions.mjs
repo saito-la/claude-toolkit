@@ -9,7 +9,7 @@ import { unmark } from './ledger-row.mjs';
 export const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const normalize = s => s.normalize('NFC').trim().replace(/^\s*-\s*\[[ !]\]\s*/, '').replace(/\s+/gu, ' ');
 const clean = s => normalize(stripLinks(s).replace(/^(?:-|\d+\.)\s*/, '')
-  .replace(/^【(?:本日必須|最優先|期限超過)】/, '').replace(/（約?[\d時間分]+）/g, ''));
+  .replace(/^【(?:本日必須|期限超過)】/, '').replace(/（約?[\d時間分]+）/g, ''));
 const unique = a => [...new Set(a)].sort();
 // 行の固定の印は本文の一部として鍵に入る。先月と同じ文面で立て直した行は別の印を持つので、先月の「不要」が効かない
 export const ledgerKey = (path, row) => 'ledger:' + path + ':' + hash(normalize(row));
@@ -110,13 +110,12 @@ export function board(source, visible, input = {}, rows = {}) {
     // 今日外せない件と、期限を過ぎただけの件は、画面で分けて出す。urgent はどちらかに当たるもの
     const must = line.includes('【本日必須】'), overdue = line.includes('【期限超過】');
     const urgent = must || overdue;
-    const priority = line.includes('【最優先】');
     const steps = children.length ? children : [line];
     for (const step of steps) {
       const action = children.length ? clean(step) : title;
       const id = hash([src.keys, children.length ? action : '']);
       const who = (action + ' ' + title).match(/([^\s、。（）]{1,12}(?:さん|先生|御中))(?:に|へ|と|から)/)?.[1];
-      items.push({ no, id, title, action, section, dates, urgent, must, overdue, priority, who,
+      items.push({ no, id, title, action, section, dates, urgent, must, overdue, who,
         initial: initial.has(no), minutes: minutesOf(step), reason: reasons.get(no),
         label: labels.get(no), sources: src.labels, keys: src.keys, news: src.news, start: src.start });
     }
@@ -185,7 +184,7 @@ function additions(data, active, day, open) {
     known.add(r.id);
     const title = plain(r.text);
     added.push({ no: null, id: r.id, title, action: title, section: '追記', added: true, initial: true,
-      dates: [], urgent: false, priority: false, minutes: null, news: [], keys: r.ledger ? [r.ledger] : [],
+      dates: [], urgent: false, minutes: null, news: [], keys: r.ledger ? [r.ledger] : [],
       sources: [r.ledger ? r.path + ' ' + r.line + '行' : '画面で追記'], text: r.text, path: r.path, line: r.line });
   }
   return { added, known, moved };
@@ -253,7 +252,7 @@ export function project(data, records, day, open) {
       ['判断','督促','依頼'].includes(item.label) && /返す|回答|伝える|送る|依頼|頼む|承認/.test(item.action);
     // 頼んだ直後は次の行へ進めるよう「今決める」から外し、止まったら戻す
     const now = errand?.state === 'stuck' || errand?.state !== 'running' && !!(ask || pin || item.added) ||
-      errand?.state !== 'running' && (item.no == null || !shown.has(item.no)) && !!(item.urgent || item.priority || due && due <= day || unblocks);
+      errand?.state !== 'running' && (item.no == null || !shown.has(item.no)) && !!(item.urgent || due && due <= day || unblocks);
     shown.add(item.no);
     items.push({ ...item, ask, now, ...(pin ? { pin, initial: true } : {}),
       ...(errand && !off ? { errand } : {}),

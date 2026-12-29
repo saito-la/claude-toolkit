@@ -32,7 +32,7 @@ function duration(n) {
 
 function fit(out, tasks, capacity) {
   const requested = new Set(itemNumbers(out.join(' ')));
-  const required = tasks.filter(t => requested.has(t.number) || /【(?:本日必須|最優先|期限超過)】/.test(stripLinks(t.lines[0])));
+  const required = tasks.filter(t => requested.has(t.number) || /【(?:本日必須|期限超過)】/.test(stripLinks(t.lines[0])));
   const chosen = new Set(required);
   let used = required.reduce((n, t) => n + t.minutes, 0);
   let deferred = 0;
