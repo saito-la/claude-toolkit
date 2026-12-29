@@ -5,7 +5,7 @@
  * 通れば写しを消して新しい一覧へ一度に切り替え、通らなければ写しから元に戻す。
  * 作るのも消すのも headless.mjs だけ。途中で落ちて残っても、写しは点検を通った一覧なので、読む側はそのまま使える。
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { sourceFile, viewFile } from './today-actions.mjs';
 
@@ -27,8 +27,8 @@ export function settled(inst) {
 }
 
 /** 写しを作る。前の回が途中で落ちて残っていれば、先に元へ戻す */
-export function hold(inst, today) {
-  release(inst, today, false);
+export function hold(inst) {
+  release(inst, false);
   const d = dir(inst);
   rmSync(d + '.new', { recursive: true, force: true });
   mkdirSync(d + '.new', { recursive: true, mode: 0o700 });
@@ -36,17 +36,14 @@ export function hold(inst, today) {
   renameSync(d + '.new', d);
 }
 
-/** 写しを片付ける。通っていなければ（ok が false）元に戻す。今日の写しでなければ戻さずに捨てる。戻したら true */
-export function release(inst, today, ok) {
+/** 写しを片付ける。通っていなければ（ok が false）元に戻す。写しが無ければ何もしない。戻したら true */
+export function release(inst, ok) {
   const d = dir(inst);
   if (!existsSync(d)) return false;
-  let day = null;
-  try { day = JSON.parse(readFileSync(join(d, 'candidates.json'), 'utf8')).today; } catch { /* 欠けた写しは使わない */ }
-  const back = !ok && day === today;
-  if (back) for (const p of set(inst)) {
+  if (!ok) for (const p of set(inst)) {
     const at = join(d, basename(p));
     if (existsSync(at)) { copyFileSync(at, p + '.tmp'); renameSync(p + '.tmp', p); }
   }
   drop(d);
-  return back;
+  return !ok;
 }

@@ -41,8 +41,9 @@ import { promisify } from 'util';
 import { instance, HOME, PROJECTS } from './lib/instance.mjs';
 import { ledgerPaths } from './ledgers.mjs';
 import { markStep, stepsOn, localYmd } from './lib/steps.mjs';
-import { viewFile, viewName } from './lib/today-actions.mjs';
+import { checkedSource, viewFile, viewName } from './lib/today-actions.mjs';
 import { hold, release } from './lib/held.mjs';
+import { board } from './lib/decisions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ENGINE = dirname(HERE);
@@ -412,7 +413,13 @@ function verify(today) {
     const r = spawnSync(process.execPath, [join(HERE, `${s}.mjs`)], { cwd: INST.dir, encoding: 'utf8' });
     if (r.status !== 0) problems.push(`${s}.mjs が通らない（終了コード ${r.status}）\n${tail(`${r.stdout || ''}${r.stderr || ''}`)}`);
   }
-  if (updating) return problems;
+  if (updating) {
+    // 判断の画面が読めない一覧には切り替えない
+    const json = (name) => JSON.parse(readFileSync(INST.file('data', name), 'utf8'));
+    if (!CFG.features.todayFile) try { board(checkedSource(INST), readFileSync(viewFile(INST), 'utf8'), json('candidates.json'), json('today-refs.json').rows); }
+    catch (e) { problems.push(`判断の画面で読めない：${e.message}`); }
+    return problems;
+  }
   const st = stepsOn(today);
   for (const k of requiredSteps()) if (!st[k]) problems.push(`今日の ${STEPS[k]} --apply が最後まで通った控えが無い`);
   if (st.tasks && st['2w'] && st.tasks > st['2w']) problems.push('doc-2w.mjs を deadline-tasks.mjs より先に流した（今日足したタスクが 2w に入っていない）');
@@ -437,7 +444,7 @@ function statusCmd() {
   let s = lockState();
   if (s && !s.live && dropStale(s)) { console.log(`${lockLine(s)}。外した`); s = null; }
   else console.log(lockLine(s));
-  if (!s?.live) putBack(today);
+  if (!s?.live) putBack();
   console.log(stepsLine(today));
   const t = todayState();
   console.log(describeToday(t));
@@ -496,9 +503,9 @@ async function dryRun(today) {
   console.log(p.length ? p.map((x) => `   ✖ ${x}`).join('\n') : `   ✅ ${SUB}の完了条件を満たしている`);
 }
 
-// 通らなかった update の書きかけを、書き換える前の一覧に戻す。init の前に残っていた前の日の写しは捨てる
-function putBack(today) {
-  try { if (release(INST, today, false)) say(`書き換える前の${viewName(INST)}に戻した`); }
+// 通らなかった update の書きかけを、書き換える前の一覧に戻す
+function putBack() {
+  try { if (release(INST, false)) say(`書き換える前の${viewName(INST)}に戻した`); }
   catch (e) { say(`✖ 書き換える前の${viewName(INST)}に戻せない: ${e.message}`); }
 }
 
@@ -513,12 +520,12 @@ async function runCmd() {
   const onSignal = (sig) => {
     say(`${sig} を受けたので、claude を止めてロックを外す`);
     if (running) { signalGroup(running, 'SIGTERM'); sleepSync(3000); signalGroup(running, 'SIGKILL'); }
-    putBack(today);
+    putBack();
     releaseLock(owner);
     process.exit(1);
   };
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGALRM']) { try { process.on(sig, () => onSignal(sig)); } catch {} }
-  putBack(today); // 前の回が途中で落ちて残した写し
+  putBack(); // 前の回が途中で落ちて残した写し
   try {
     say(`無人の ${SUB} を始める（${CFG.name}、${tilde(INST.dir)}）`);
     const done = stepsOn(today).init;
@@ -530,7 +537,7 @@ async function runCmd() {
     if (!r.ok) { say('同期できないので止まる'); return 1; }
     PROMPT = withHeld(r.held);
     if (updating && todayState().local !== today) throw new Error('今日の' + viewName(INST) + 'が無いためupdateを中止');
-    if (updating) hold(INST, today);
+    if (updating) hold(INST);
     if (!updating && notesOn()) say(`Apple Notes の取り込み\n${importNotes(true)}`);
     say(`claude（${H.model} / ${H.effort ?? "既定"}）で ${SUB} を走らせる。打ち切り ${H.timeoutMinutes} 分`);
     const c = await runClaude(owner, args);
@@ -545,12 +552,12 @@ async function runCmd() {
       say(`今日の ${SUB} は終わっていない（次に呼ばれたら最初から流し直す）\n${problems.map((x) => `  ✖ ${x}`).join('\n')}`);
       return 1;
     }
-    if (updating) { release(INST, today, true); say('updateの終了と今日の' + viewName(INST) + 'を確認した'); return 0; }
+    if (updating) { release(INST, true); say('updateの終了と今日の' + viewName(INST) + 'を確認した'); return 0; }
     markStep('init');
     say('✅ 今日の init が全部終わったことを確かめ、記録した');
     return 0;
   } finally {
-    putBack(today);
+    putBack();
     releaseLock(owner);
   }
 }
