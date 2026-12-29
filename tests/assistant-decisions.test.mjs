@@ -51,6 +51,10 @@ test('1つの出所の別行動を巻き込まない', () => {
   const view = project(data,[{ ...hide, id:data.items[0].id }],next);
   assert.deepEqual(view.items.map(x=>x.action),['直す']);
 });
+test('今日外せない件と、期限を過ぎた件を分ける', () => {
+  const s = '# 朝 ' + day + '\n## やること\n1. 【本日必須】 甲 ‹a.md:1›\n2. 【期限超過】 乙 ‹a.md:2›\n3. 丙 ‹a.md:3›';
+  assert.deepEqual(board(s, s).items.map(i => [i.urgent, i.must, i.overdue]), [[true, true, false], [true, false, true], [false, false, false]]);
+});
 test('予定とメモの鍵は行動の表現と別に持つ', () => {
   const s = '# 朝 ' + day + '\n## やること\n1. 資料を読む <!-- event:abc -->\n2. 採否を決める <!-- memo:recent:2:1 -->';
   const {items} = board(s,s,{calendar:{events:[{eventId:'abc',title:'会合'}]},
