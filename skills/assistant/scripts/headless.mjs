@@ -33,7 +33,7 @@
  * （書き込まない）・完了の判定・組み立てたコマンドを表示する。
  */
 import { spawn, spawnSync, execFile } from 'child_process';
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'fs';
 import { hostname, tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -121,7 +121,8 @@ function lockState() {
   if (!existsSync(LOCK)) return null;
   try {
     const o = JSON.parse(readFileSync(OWNER, 'utf8'));
-    return { ...o, live: alive(o.pid) };
+    // 入口だけが強制終了されても、claude が残って書いている間は、終わったとみなさない
+    return { ...o, live: alive(o.pid) || !!o.child && alive(o.child) };
   } catch {
     let age = Infinity;
     try { age = Date.now() - statSync(LOCK).mtimeMs; } catch {}
@@ -360,6 +361,8 @@ async function runClaude(owner, args) {
   });
   closeSync(fd);
   running = child;
+  writeFileSync(OWNER + '.tmp', JSON.stringify({ ...owner, child: child.pid }));
+  renameSync(OWNER + '.tmp', OWNER);
   child.stdin.end(PROMPT);
   const t0 = Date.now();
   let timedOut = false;
@@ -444,7 +447,11 @@ function statusCmd() {
   let s = lockState();
   if (s && !s.live && dropStale(s)) { console.log(`${lockLine(s)}。外した`); s = null; }
   else console.log(lockLine(s));
-  if (!s?.live) putBack();
+  // 途中で落ちた回の写しを戻す。ほかの入口が作ったばかりの写しに触れないよう、ロックを取ってから行う
+  if (!s?.live && existsSync(INST.file('data', 'held'))) {
+    const owner = takeLock();
+    if (!owner.held) try { putBack(); } finally { releaseLock(owner); }
+  }
   console.log(stepsLine(today));
   const t = todayState();
   console.log(describeToday(t));
@@ -552,7 +559,7 @@ async function runCmd() {
       say(`今日の ${SUB} は終わっていない（次に呼ばれたら最初から流し直す）\n${problems.map((x) => `  ✖ ${x}`).join('\n')}`);
       return 1;
     }
-    if (updating) { release(INST, true); say('updateの終了と今日の' + viewName(INST) + 'を確認した'); return 0; }
+    if (updating) { release(INST, true); say(`updateの終了と${viewName(INST)}を確認した`); return 0; }
     markStep('init');
     say('✅ 今日の init が全部終わったことを確かめ、記録した');
     return 0;
