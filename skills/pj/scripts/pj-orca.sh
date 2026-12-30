@@ -47,7 +47,7 @@
 # 並び：PJ_ORCA_PARENT に Orca の bot の名前を置くと、新しい作業場を一覧でその bot の下に並べる。
 # 置かない・その名前の bot がこの端末に無いときは、独立した作業場にする。
 #
-# 名前：PJ_ORCA_LABEL に用件を置くと、新しい作業場を一覧に「用件 · 案件のフォルダ名」と出す。変わるのは表示だけで、
+# 名前：PJ_ORCA_LABEL に用件を置くと、新しい作業場を一覧に「用件 · 案件のフォルダ名」と出す。長い用件は pj_label.py が縮める。変わるのは表示だけで、
 # フォルダとブランチの名前は <フォルダ名>-<月日-時分秒> のまま。付けられなくても起動は止めない。
 #
 # 作業場の基点は、ローカルの既定ブランチと origin のどちらが他方を含むかで選ぶ（下の「作業場の
@@ -283,8 +283,11 @@ print(json.load(sys.stdin)["result"]["worktree"]["path"])
 ')" || return 1
   [[ -z "$home" ]] || "$ORCA" worktree set --worktree "path:$made" --parent-worktree "$home" --json >/dev/null 2>&1 \
     || echo "pj-orca.sh: 作業場を $PJ_ORCA_PARENT の下に並べられなかった" >&2
-  [[ -z "${PJ_ORCA_LABEL:-}" ]] \
-    || "$ORCA" worktree set --worktree "path:$made" --display-name "$PJ_ORCA_LABEL · $(basename "$relpath")" --json >/dev/null 2>&1 || true
+  if [[ -n "${PJ_ORCA_LABEL:-}" ]]; then
+    local shown
+    shown="$(PJ_ORCA_FOLDER="$(basename "$relpath")" python3 "$SCRIPT_DIR/pj_label.py")" \
+      && "$ORCA" worktree set --worktree "path:$made" --display-name "$shown" --json >/dev/null 2>&1 || true
+  fi
   printf '%s\n' "$made"
 }
 

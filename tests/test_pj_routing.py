@@ -63,7 +63,7 @@ class Routing(unittest.TestCase):
         self.base = b = Path(tmp.name).resolve()
         self.pj = b / '.claude/skills/pj/scripts'
         self.pj.mkdir(parents=True)
-        for f in PJ.glob('pj-*'):
+        for f in PJ.glob('pj[-_]*'):
             if f.is_file():
                 shutil.copy(f, self.pj)
         self.go = self.pj / 'pj-dispatch.py'
@@ -163,6 +163,24 @@ class Routing(unittest.TestCase):
         args = self.calls('worktree set')[-1][1]
         self.assertEqual(args[args.index('--display-name')+1],'書架の整理 · Books')
         self.assertEqual(len(self.calls('worktree create')),2)
+        # 右端で切れる長さなら、括弧書きを省き、切れ目で止める
+        self.invoke('claude',query=QUERY.format('claude')+'c',PJ_ORCA_LABEL='書架の配置を見直す作業（計画の2章）を、貸出の件に続けて進めるか')
+        args = self.calls('worktree set')[-1][1]
+        self.assertEqual(args[args.index('--display-name')+1],'書架の配置を見直す作業 · Books')
+
+    def test_label_length(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('pj_label', Path(__file__).resolve().parents[1]/'skills/pj/scripts/pj_label.py')
+        label = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(label)
+        self.assertEqual(label.shorten('  短い\n名前 ','Books'),'短い 名前 · Books')
+        self.assertEqual(label.shorten('夜間の処理が止まったまま：backup-nightly-job','long-name'),'夜間の処理が止まったまま · long-name')
+        for text in ('切れ目の無いとても長い用件の名前がここに続く例で縮める','a'*80,'（'+'注'*40+'）','あ、'+'い'*40):
+            for folder in ('Books','quite-long-folder'):
+                shown = label.shorten(text,folder)
+                self.assertLessEqual(label.width(shown),label.WIDTH,shown)
+                self.assertTrue(shown.endswith('… · '+folder),shown)
+        self.assertEqual(label.shorten('い'*40,'f'*60),'い'*7+'… · '+'f'*60)
 
     def script_text(self, args):
         line = args[args.index('--command')+1]

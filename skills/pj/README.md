@@ -99,7 +99,7 @@ related: [紛らわしい近傍プロジェクトの relpath]
 ## 4. Orca で開く
 
 - Orca に届くのに開けなかったとき（作業場を作れない、下位フォルダが作業場に入らない、続けるセッションが無い等）は、別の窓へ戻らずに理由を出して止め、終了コード 3 を返す。戻ると Orca の一覧に載らない窓が別の基点で開き、止まったことにも基点の違いにも気づきにくい。依頼文は消さずに残す。どの基点で開いたかは起動の報告の末尾に括弧で出る
-- 作業場は毎回新しく作る（名前は `<フォルダ名>-<月日-時分秒>`。`PJ_ORCA_LABEL` に用件を置くと、一覧の表示だけを「用件 · フォルダ名」にする）。本体が空いていれば本体で開く `pj-worktree.sh` の振り替えは使わない。終えるときは `wt-finish.sh` が統合し、その worktree の git-dir に終了の印 `pj-ended` を置き、ボードの状態を「完了」にする。その応答の終わりに、Stop のフック `pj-ended-sweep.py`（claude-toolkit `hooks/`）が印を見て、`wt-sweep.py --only` をその作業場に対して端末から切り離して起動する。`wt-sweep.py` はフックの `WAIT_SEC` 秒だけ待ち、Orca の端末を閉じてから `orca worktree rm --delete-branch` する（`--force` は使わない）
+- 作業場は毎回新しく作る（名前は `<フォルダ名>-<月日-時分秒>`。`PJ_ORCA_LABEL` に用件を置くと、一覧の表示だけを「用件 · フォルダ名」にする。右端で切れる長さの用件は、`pj_label.py` が切れ目のよい所で縮める）。本体が空いていれば本体で開く `pj-worktree.sh` の振り替えは使わない。終えるときは `wt-finish.sh` が統合し、その worktree の git-dir に終了の印 `pj-ended` を置き、ボードの状態を「完了」にする。その応答の終わりに、Stop のフック `pj-ended-sweep.py`（claude-toolkit `hooks/`）が印を見て、`wt-sweep.py --only` をその作業場に対して端末から切り離して起動する。`wt-sweep.py` はフックの `WAIT_SEC` 秒だけ待ち、Orca の端末を閉じてから `orca worktree rm --delete-branch` する（`--force` は使わない）
   - Codexでは宣言の記録と同時に監視を起動する。通信切断でStopが届かなくても、1分おきに最大60回と次の一括点検で確認し、単独のエージェントがエラーで停止していれば、進行中の作業場をOrcaの確認待ち・未読にする。統合後は終了の印を優先する。
   - 片付け漏れの調査では`python3 ~/.claude/skills/pj/scripts/wt-sweep.py --dry-run`の「未完了」も見る。該当の会話の最終指示とGitの差分を確認して終了手順を再開する。未コミットや衝突を解決し、他の作業場から終了処理を代行したときは、その作業場に対して`wt-sweep.py --only`を実行して回収を確かめる。
   - 閉じてよい時は[セッションの閉じ方](../../conventions/session-lifecycle.md)が正本。ここは仕組みだけを書く。人の発言のたびに、UserPromptSubmitのフック`pj-ended-reset.py`（同じ`hooks/`）が、終了の宣言があれば`pj-end-requested`へ受付時刻を残し、無ければ宣言の記録と終了の印を消して状態を「進行中」に戻す。`wt-finish.sh`は、宣言の記録か`--declared`・`--own`が無ければ終了の印を置かず、統合だけを行う。`/rename`はこのフックを起こさないので、打っても閉じる
