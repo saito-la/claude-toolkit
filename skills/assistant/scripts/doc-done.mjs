@@ -5,6 +5,8 @@
  *
  *   node <エンジン>/scripts/doc-done.mjs [--heading "2026/9/20 Sun"] [--after "着席順資料"] [--apply] < lines.txt
  *
+ * 設定の features.doneDoc が false なら、文書には触らず、data/done-YYYYMMDD.txt の控えだけを書く。
+ *
  * 行は標準入力から1行1項目で渡す（非ASCIIを引数に載せると壊れる端末があるため）。
  * 1行目は `Done@` で始まる見出し行とし、実際に使った機を毎回書く（固定文字列にしない）。
  * 既にブロックがあればその位置のまま差し替える——使い手がブロックを動かすため、
@@ -17,8 +19,9 @@ import { accessToken as tokenOf, getDoc, batchUpdate } from './lib/google.mjs';
 import { formatDateHeading, ymdOfDateHeading } from './lib/date-heading.mjs';
 
 requireFeature('done', 'やったことの記録');
-const DOC_ID = need('workDoc.id');
-const CRED = need('workDoc.credential');
+const TO_DOC = instance().cfg.features.doneDoc;
+const DOC_ID = TO_DOC && need('workDoc.id');
+const CRED = TO_DOC && need('workDoc.credential');
 const MARKER_PREFIX = 'Done@';
 
 const argv = process.argv.slice(2);
@@ -46,6 +49,19 @@ if (!LINES.length) { console.error('標準入力が空です。1行1項目で渡
 if (!LINES[0].startsWith(MARKER_PREFIX)) {
   console.error(`1行目は「${MARKER_PREFIX}」で始まる見出し行にしてください（例: ${MARKER_PREFIX}macbook・iphone w/claude:）。その日に実際に使った機を書く`);
   process.exit(1);
+}
+
+// 書いた行の控え。作業用の文書は翌朝に記録用の文書へ移るので、predictions.mjs の答え合わせは控えを読む（docs/design.md「記録と答え合わせ」）
+function keep() {
+  const path = instance().file('data', `done-${HEADING_YMD.replace(/-/g, '')}.txt`);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${LINES.join('\n')}\n`);
+}
+if (!TO_DOC) {
+  console.log(`--- ${HEADING_YMD} の控えだけに書く（features.doneDoc が false）---\n${LINES.join('\n')}`);
+  if (APPLY) keep();
+  console.log(APPLY ? '✅ 控えに書きました' : 'dry-run。--apply で実行します。');
+  process.exit(0);
 }
 
 const token = await tokenOf(CRED);
@@ -118,10 +134,5 @@ console.log(text);
 if (!APPLY) { console.log('dry-run。--apply で実行します。'); process.exit(0); }
 
 await batchUpdate(DOC_ID, token, reqs);
-// 書いた行の控え。作業用の文書は翌朝に記録用の文書へ移るので、predictions.mjs の答え合わせは控えを読む（docs/design.md「記録と答え合わせ」）
-{
-  const path = instance().file('data', `done-${HEADING_YMD.replace(/-/g, '')}.txt`);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${LINES.join('\n')}\n`);
-}
+keep();
 console.log(`✅ ${mi !== -1 ? '差し替えました' : '挿入しました'}`);

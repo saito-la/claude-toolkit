@@ -83,7 +83,7 @@ if (!days.length) {
 for (const d of days) {
   console.log(`--- ${d.heading}（${d.lines.length - 1} 行）---`);
   for (const t of d.lines.slice(1)) console.log(`  ${t}`);
-  if (CFG.features.done && !d.lines.some((t) => t.startsWith('Done@'))) console.log('  （Done@ の行が無い。doc-done.mjs を先に流したか確かめる）');
+  if (CFG.features.done && CFG.features.doneDoc && !d.lines.some((t) => t.startsWith('Done@'))) console.log('  （Done@ の行が無い。doc-done.mjs を先に流したか確かめる）');
 }
 const stray = days.filter((d) => d.strayDone);
 if (stray.length) {

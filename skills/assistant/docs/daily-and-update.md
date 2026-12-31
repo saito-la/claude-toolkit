@@ -83,7 +83,7 @@ init では、載せる候補のすべて（印に関わらず）を、プロジ
 1. `node <エンジン>/scripts/headless.mjs status` を流す。終了コード 3 なら無人の init が走っているので、そう伝えて止まる（7.2）。続けて文脈の大きさを測り（2.2）、時刻を控える（3）
    - status が「今日の today.md は作ってある。前の回の続き」と出したら、2〜4 を飛ばして 5 へ進む。無人の入口から走らせ、origin に今日の today.md があるときだけ出る。前の回が today.md を push した後に止まった日で、作り直すと台帳を閉じる・督促の下書きを作るといった作業が同じ日に2回になる（7.1）
 2. 設定の `features.forecast` が true なら、前日までの見立ての答え合わせを書く：`node <エンジン>/scripts/predictions.mjs check`。`collect.mjs` の後（送信済みを読むため）で、今日の today.md を作る前。月の最初の init では続けて `predictions.mjs report --month <前月>` を流し、`overview.md`「見立ての重み」を書き直す（`design.md`「記録と答え合わせ」）
-3. 設定の `features.done` が true なら、前日のやったことを Sonnet のサブエージェントに作業用の文書へ書かせる。決まりは `design.md`「やったことの記録」
+3. 設定の `features.done` が true なら、前日のやったことを Sonnet のサブエージェントに `doc-done.mjs` で書かせる（書き先は作業用の文書。`features.doneDoc` が false なら控えだけ）。決まりは `design.md`「やったことの記録」
    - 分ける理由：材料（コミット・作業ログ・セッション記録）を読む量が多く、まとめ方の判断は軽い。本体の文脈に入れない（2.1）
    - 渡すもの：前日の日付と見出し（書式は `../scripts/lib/date-heading.mjs`）、`design.md`「やったことの記録」の場所、`<sessions>`（`features.sessions` のとき）
    - サブエージェントが行うこと：主な材料は git のコミットと作業ログで、作業ログの無いセッションと使った機だけを `<sessions> gaps --date <前日>` で拾う（jsonl を直に読まない）。`doc-done.mjs --heading "<前日の見出し>"` の dry-run を見てから `--apply` し、書いた行をそのまま返す

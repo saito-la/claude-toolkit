@@ -63,7 +63,7 @@
 - `doc-2w.mjs`：予定表の2週間分を作業用の文書へ転記する。締切のタスクは各日の先頭に入れる
 - `deadline-tasks.mjs`：today.md に載った外部の期日（締切の節と「やること」）を Google Tasks のタスクにする（`deadlineTasks`）
 - `doc-log.mjs`：作業用の文書の前日分を記録用の文書へ移す
-- `doc-done.mjs`：やったことを作業用の文書へ書く（`features.done`）。書いた行を `data/done-YYYYMMDD.txt` に控える（答え合わせの実績）
+- `doc-done.mjs`：やったことを作業用の文書へ書く（`features.done`。`features.doneDoc` が false なら控えだけ）。書いた行を `data/done-YYYYMMDD.txt` に控える（答え合わせの実績）
 - `doc-remove.mjs`・`doc-migrate.mjs`：作業用の文書の行を台帳へ移し、文書から消す
 - `notes-to-doc.mjs`・`notes-remove.mjs`：Apple Notes の捕捉用のノートを作業用の文書へ移す（`features.appleNotes`）。Notes の読み書きは `lib/notes.mjs` が小さなアプレットに任せる（5.1）
 - `notice-done.mjs`：勤務先への連絡をチャットや口頭で済ませた日を `attendance-notices.csv` に残す
@@ -130,9 +130,10 @@ node ~/.claude/skills/assistant/scripts/auth-google.mjs .google-work.json docume
 - `ledgers.roots`（既定 `["."]`）：台帳を探す場所。`~/Projects` からの相対で、`"."` は全体
 - `ledgers.exclude`（既定 空）：`roots` の下でも読まない場所。`~/Projects` からの相対。使い手の仕事でない台帳（環境整備の積み残しなど）を外す
 - `decisions.log`（既定 無し）：一覧を見る画面が書く判断の記録（jsonl）。あれば、画面で「済んだ」「不要」とした行を朝の処理が台帳に反映する（`docs/design.md`「画面の判断を台帳へ」）
-- `features`（既定 すべて false）：使い手によって使わない機能
+- `features`（`todayFile` と `doneDoc` のほかは、既定 false）：使い手によって使わない機能
   - `appleNotes`：Apple Notes の捕捉用のノートの取り込み（Mac のみ）
   - `done`：やったことの記録（`doc-done.mjs`）
+  - `doneDoc`（既定 true）を false にすると、やったことを作業用の文書に書かず、`data/done-YYYYMMDD.txt` の控えだけを残す。控えを別の画面で見る使い手向け
   - `sessions`：Claude Code のセッション記録の集計（`sessions.command`）
   - `checkNames`：人名漢字の点検（`check-names.mjs`）
   - `pjLinks`：pj リンクと作業の振り分け（`pjLinks.link`・`pjLinks.open`）
@@ -140,7 +141,7 @@ node ~/.claude/skills/assistant/scripts/auth-google.mjs .google-work.json docume
   - `forecast`：「今日の見立て」の節と、答え合わせ（`predictions.mjs`。`docs/design.md`「今日の見立て」「記録と答え合わせ」）
   - `fitToday`（既定は無効）は`actionsOnly`と`workload`を併用し、持ち時間を超える候補を折りたたむ。選び方は[本人の行動だけの一覧](docs/design.md#本人の行動だけの一覧)
   - `actionsOnly`（既定は無効）を有効にすると、[本人の行動だけの一覧](docs/design.md#本人の行動だけの一覧)を出す。作業稿は生成端末の`data/`に置く
-  - `todayFile`（既定 true。これだけは既定で有効）を false にすると、`today.md`を作らず、点検を通った一覧を生成端末の`data/today-view.md`に控えるだけにする。一覧を画面で見る使い手向けで、`actionsOnly`が要る。`open-today.mjs`は使えず、`dispatch.mjs --item`は生成端末だけで動く
+  - `todayFile`（既定 true）を false にすると、`today.md`を作らず、点検を通った一覧を生成端末の`data/today-view.md`に控えるだけにする。一覧を画面で見る使い手向けで、`actionsOnly`が要る。`open-today.mjs`は使えず、`dispatch.mjs --item`は生成端末だけで動く
   - `mailSections`：「受信トレイ」「下書き」の節（`docs/design.md`「受信トレイと下書きの節」）
   - `mailAutopilot`：受信メールの自動処理の本番（`mail-autopilot.mjs --live`）。試運転はこれが無くても回る
 - `appleNotes.title`（既定 `Capture`）：取り込むノートの名前
