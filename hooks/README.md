@@ -1,9 +1,9 @@
 # hooks
 
 作成日：2026-09-28
-改訂日：2026-12-22
+改訂日：2027-01-02
 
-Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。Google Chat への完了通知、Markdown 見出しの規約検査、相手に届く送信の検査、削除の検査、応答の言語の検査、AI 用 Chrome の残りタブの検査、pj の終了の印と、同じスクリプトを Codex CLI と Antigravity CLI（`agy`）でも動かす入口（`agent-hook.py`）を収める。
+Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。Google Chat への完了通知、Markdown 見出しの規約検査、相手に届く送信の検査、削除の検査、応答の言語の検査、AI 用 Chrome の残りタブの検査、作業場どうしの重なりの知らせ、pj の終了の印と、同じスクリプトを Codex CLI と Antigravity CLI（`agy`）でも動かす入口（`agent-hook.py`）を収める。
 
 ## 配置と登録
 
@@ -23,6 +23,7 @@ Claude Code のフックとして `~/.claude/hooks/` に置くスクリプト。
 - 削除の検査：`install.py` は登録しない。ユーザーの `settings.json` に自分で足す（下の「削除の検査」）
 - 応答の言語の検査：`install.py` は登録しない。ユーザーの `settings.json` に自分で足す（下の「応答の言語の検査」）
 - 残りタブの検査：`install.py` は登録しない。ユーザーの `settings.json` に自分で足す（下の「AI 用 Chrome の残りタブの検査」）
+- 作業場どうしの重なりの知らせ：`install.py` は登録しない。ユーザーの `settings.json` に自分で足す（下の「作業場どうしの重なりの知らせ」）
 - pj の終了の印：`install.py` が `Stop` と `UserPromptSubmit` に登録する（下の「pj の終了の印」）
 - Codex CLI と `agy`：3行目の `# hook-agents:` に `codex`・`agy` を書いたスクリプトを、`agent-hook.py` が同じイベントで呼ぶ。Codex の入口は `/etc/codex/hooks.json` に管理者権限で置き、`agy` の入口は `install.py` が `~/.gemini/config/hooks.json` に登録する（下の「複数のエージェントでのフック」）
 
@@ -349,6 +350,20 @@ osascript -e 'do shell script "install -d -m 755 /etc/codex && install -m 644 '"
 ```json
 "Stop": [
   { "hooks": [ { "type": "command", "command": "f=\"$HOME/.claude/hooks/uncommitted-repos-check.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\"" } ] }
+]
+```
+
+## 作業場どうしの重なりの知らせ
+
+`worktree-overlap-check.py` は、同じリポジトリに複数の作業場（worktree）があるとき、既定ブランチが進んでここが遅れていることと、別の作業場が同じファイルを変更中であることを、人の発言のたびに調べてそのセッションに知らせる。知らせるだけで、ほかの作業場にも自分の作業場にも触れない。何をどう調べるか、何が見えないかはスクリプトの冒頭にある。
+
+- 誰かが連絡を回す形にしなかったのは、回し忘れと、回す側が知らない作業場が残るため。各作業場が既定ブランチとほかの作業場を自分で見る
+- 知らせが役に立つのは、既定ブランチに早く入るほど。設計文書だけのリポジトリの統合の決まりは [セッションの閉じ方](../conventions/session-lifecycle.md) の5節
+- origin の取得は裏で行うので、手元の `origin/*` が会話の途中で進む。`git push --force-with-lease` を使うときは、比べる先のコミットを明示する
+
+```json
+"UserPromptSubmit": [
+  { "hooks": [ { "type": "command", "command": "f=\"$HOME/.claude/hooks/worktree-overlap-check.py\"; [ -f \"$f\" ] || exit 0; python3 \"$f\"" } ] }
 ]
 ```
 
