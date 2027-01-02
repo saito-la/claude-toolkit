@@ -36,6 +36,7 @@ import { accessToken as tokenOf } from './lib/google.mjs';
 import { header, myAddresses, kindOf } from './lib/gmail-kind.mjs';
 import { mentions } from './lib/mail-files.mjs';
 import { ymdIn } from './lib/ymd.mjs';
+import { markOf, unmark } from './lib/ledger-row.mjs';
 
 import { sourceFile, viewFile, displayOf, checkedSource, stripLinks, minutesOf } from './lib/today-actions.mjs';
 const INST = instance();
@@ -107,6 +108,9 @@ const day = (lines[0] || '').trim();
 let snap = {};
 try { snap = JSON.parse(readFileSync(SNAP, 'utf8')); } catch {}
 if (snap.day !== day) snap = { day, rows: {} };
+// 控えた後に行末の固定の印だけが付いた行は、同じ行とみなす（印は commit のときなどに後から付く。lib/ledger-row.mjs）
+const sameRow = (pinned, row) => row === pinned ||
+  (row !== undefined && !markOf(pinned) && !!markOf(row) && unmark(row).trimEnd() === pinned.trimEnd());
 const FIX = process.argv.includes('--fix');
 const fixes = [];
 for (const it of items) {
@@ -117,8 +121,8 @@ for (const it of items) {
     const row = rows[n - 1];
     const key = `${path}:${n}`;
     const pinned = snap.rows[key];
-    if (pinned !== undefined && row !== pinned) {
-      const moved = rows.findIndex((r) => r === pinned);
+    if (pinned !== undefined && !sameRow(pinned, row)) {
+      const moved = rows.findIndex((r) => sameRow(pinned, r));
       if (moved === -1) flag(it, `\`${path}\` ${n}行に控えていた行が台帳から無くなった（閉じて退避されたか消えた）: ${pinned.trim().slice(0, 40)}`);
       else fixes.push({ it, path, kind, from: n, to: moved + 1 });
       continue;
@@ -131,15 +135,35 @@ for (const it of items) {
 }
 // ずれた行番号。--fix なら、パスの後ろにある単独の「N行」（「同 N行」やパスを省いた番号を含む）を書き換え、
 // 控えも新しい番号へ移す。列挙・範囲の中の番号（「8・9行」「64〜70行」）は別の番号を巻き込むので手で直す
+// 番号が下へずれた分は大きい番号から、上へずれた分は小さい番号から直す（14→16 を先に書くと、続く 16→18 がそれを巻き込む）
+fixes.sort((a, b) => (b.to > b.from) - (a.to > a.from) || (a.to > a.from ? b.from - a.from : a.from - b.from));
+const movePin = (f) => {
+  const [from, to] = [`${f.path}:${f.from}`, `${f.path}:${f.to}`];
+  if (snap.rows[from] === undefined) return; // 同じ行を指す前の項目で移した
+  snap.rows[to] = snap.rows[from];
+  delete snap.rows[from];
+};
+// pj リンクは URL の l= の中の番号を替える（l は署名の対象外）。台帳は d と f を合わせて見分ける。範囲 a-b に掛かる番号は null を返し、手で直す
+function relink(src, f) {
+  let hit = false, range = false;
+  const out = src.replace(/\(pj:\/\/open\?([^)\s]+)\)/g, (whole, query) => {
+    const q = new URLSearchParams(query);
+    if (`${q.get('d')}/${q.get('f')}` !== f.path || !q.get('l')) return whole;
+    const parts = q.get('l').split(',');
+    if (parts.some((p) => { const [a, b] = p.split('-').map(Number); return b && a <= f.from && f.from <= b; })) range = true;
+    if (!parts.includes(String(f.from))) return whole;
+    hit = true;
+    return whole.replace(/([?&]l=)[^&)]*/, `$1${parts.map((p) => (p === String(f.from) ? f.to : p)).join(',')}`);
+  });
+  return hit && !range ? out : null;
+}
 for (const f of fixes) {
   const src = lines[f.it.line - 1];
   if (f.kind === 'link') {
-    // pj リンクは URL の l= の中の番号を替える（l は署名の対象外）。範囲 a-b の中の番号は手で直す
-    const re = new RegExp(`(\\(pj://open\\?[^)]*f=${f.path.split('/').pop().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}&l=(?:[^)&]*,)?)${f.from}(?=[,)&])`);
-    if (FIX && re.test(src) && !new RegExp(`-${f.from}(?=[,)&])|${f.from}-`).test(src)) {
-      lines[f.it.line - 1] = src.replace(re, `$1${f.to}`);
-      snap.rows[`${f.path}:${f.to}`] = snap.rows[`${f.path}:${f.from}`];
-      delete snap.rows[`${f.path}:${f.from}`];
+    const out = FIX ? relink(src, f) : null;
+    if (out !== null) {
+      lines[f.it.line - 1] = out;
+      movePin(f);
       notes.push(`  ${f.it.line}行: \`${f.path}\` ${f.from}行を ${f.to}行へ直した（リンク）`);
     } else flag(f.it, `\`${f.path}\` ${f.from}行は ${f.to}行へずれた。${FIX ? 'リンクの範囲の中なので手で直す' : '--fix で直す'}`);
     continue;
@@ -151,8 +175,7 @@ for (const f of fixes) {
   const standalone = m && !/^\s*〜/.test(tail.slice(m.index + String(f.from).length));
   if (FIX && standalone) {
     lines[f.it.line - 1] = src.slice(0, at) + tail.slice(0, m.index) + f.to + tail.slice(m.index + String(f.from).length);
-    snap.rows[`${f.path}:${f.to}`] = snap.rows[`${f.path}:${f.from}`];
-    delete snap.rows[`${f.path}:${f.from}`];
+    movePin(f);
     notes.push(`  ${f.it.line}行: \`${f.path}\` ${f.from}行を ${f.to}行へ直した`);
   } else flag(f.it, `\`${f.path}\` ${f.from}行は ${f.to}行へずれた。${standalone ? '--fix で直す' : '列挙・範囲の中なので手で直す'}`);
 }

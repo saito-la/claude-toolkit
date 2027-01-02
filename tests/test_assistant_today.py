@@ -365,6 +365,59 @@ globalThis.fetch = async (url, opts) => {
             if mark != '閉じた':
                 self.assertNotIn('閉じた', items[index]['marks'])
 
+    def test_mark_added_after_first_check_is_same_row(self):
+        """控えた後に固定の印が付いた行は同じ行とみなし、ずれていれば --fix で番号を直す。文が変わった行と、印が替わった行は報せる。"""
+        (self.root / 'Projects').mkdir()
+        mark, other = ' <!-- id:k7f3m2q9 -->', ' <!-- id:a2b3c4d5 -->'
+        self.write('Projects/action-items.md', '- [ ] 票を書く\n- [ ] 数を確かめる\n')
+        self.write('today.md', '# 2032-03-01\n## やること\n1. 票を書く ‹action-items.md:1›\n2. 数を確かめる `action-items.md` 2行\n')
+        self.invoke()
+        self.write('Projects/action-items.md', f'- [ ] 票を書く{mark}\n- [ ] 数を確かめる{other}\n')
+        self.invoke()
+        self.write('Projects/action-items.md', f'- [ ] 票を書く{mark}\n  - [ ] 用紙を選ぶ\n- [ ] 数を確かめる{other}\n')
+        self.assertIn('3行へずれた', self.invoke(code=1))
+        self.invoke('check-today', '--fix')
+        self.assertIn('`action-items.md` 3行', (self.root / 'today.md').read_text(encoding='utf-8'))
+        self.write('Projects/action-items.md', f'- [ ] 票を出す{mark}\n  - [ ] 用紙を選ぶ\n- [ ] 数を確かめる{other}\n')
+        self.assertIn('台帳から無くなった', self.invoke(code=1))
+        self.write('data/today-refs.json', dict(day='# 2032-03-01', rows={'action-items.md:1': '- [ ] 票を書く' + other}))
+        self.write('Projects/action-items.md', f'- [ ] 票を書く{mark}\n  - [ ] 用紙を選ぶ\n- [ ] 数を確かめる{other}\n')
+        self.assertIn('台帳から無くなった', self.invoke(code=1))
+
+    def test_fix_renumbers_links_of_nested_ledger(self):
+        """案件の下のフォルダにある台帳のリンクも --fix で直す。続いた番号がまとめてずれても取り違えず、範囲の中は直さない。"""
+        home = self.root / 'Projects/sample'
+        (home / 'sub').mkdir(parents=True)
+        rows = [f'- [ ] 用件{n}' for n in range(1, 7)]
+        ledger = lambda path, lines: (home / path).write_text('\n'.join(lines), encoding='utf-8')
+        ledger('sub/action-items.md', rows); ledger('action-items.md', rows)
+        link = lambda f, l: f'[sample](pj://open?d=sample&p=x&s=0&f={f}&l={l})'
+        nested = 'sub/action-items.md'
+        text = f"""# 2032-03-01
+## やること
+1. 甲 {link(nested, '1,2')} {link('action-items.md', '2')}
+2. 乙 {link(nested, '3')}
+## 掲載対象外
+- 丙 {link(nested, '3')}
+"""
+        self.write('today.md', text)
+        self.invoke()
+        ledger(nested, ['- [ ] 新しい用件'] + rows)
+        self.assertIn('--fix で直す', self.invoke(code=1))
+        self.invoke('check-today', '--fix')
+        fixed = (self.root / 'today.md').read_text(encoding='utf-8')
+        self.assertEqual(fixed, text.replace(f'{nested}&l=3', f'{nested}&l=4').replace('l=1,2', 'l=2,3'))
+        self.assertNotIn('ずれた', self.invoke())
+        pins = json.loads((self.root / 'data/today-refs.json').read_text(encoding='utf-8'))['rows']
+        self.assertEqual({k: v for k, v in pins.items() if 'sub/' in k},
+                         {f'sample/{nested}:{n + 1}': rows[n - 1] for n in (1, 2, 3)})
+        ranged = f"# 2032-03-02\n## やること\n1. 甲 {link(nested, '2-3')}\n"
+        self.write('today.md', ranged)
+        self.invoke()
+        ledger(nested, ['- [ ] もう1件', '- [ ] 新しい用件'] + rows)
+        self.assertIn('手で直す', self.invoke('check-today', '--fix', code=1))
+        self.assertEqual((self.root / 'today.md').read_text(encoding='utf-8'), ranged)
+
     def test_archived_since_morning_and_unread_mail(self):
         projects = self.root / 'Projects'
         projects.mkdir()
