@@ -5,7 +5,7 @@
  *   node <エンジン>/scripts/linkify-today.mjs [today.md]   # インスタンスのフォルダで実行する
  *
  * 設定の features.pjLinks が true のときだけ動く。リンクを作る道具は設定の pjLinks.link。
- * 1項目の中の印はプロジェクトごとに1本のリンクにまとめ、項目の末尾に置く。ラベルはプロジェクトの短い名前。
+ * 1項目の中の印は台帳ごとに1本のリンクにまとめ、項目の末尾に置く。ラベルはプロジェクトの短い名前。
  * リンクを押すと、項目の本文を最初の依頼文として claude が起動する（受け口と署名は
  * 設定の pjLinks.link の道具が持つ）。依頼文には行番号ではなく台帳の行の本文の頭を入れる。
  * 行番号は台帳が閉じられると詰まってずれるが、依頼文は署名の対象なので後から書き換えられないため。
@@ -58,17 +58,18 @@ lines.forEach((text, li) => {
     files.get(file).push(n);
   }
   for (const [project, files] of byProject) {
-    // 1つのリンクが持てる台帳は1つ。同じプロジェクトで台帳が2つあるときは最初のものを URL に、残りは依頼文だけに入れる
-    const [[file, ns], ...rest] = [...files];
+    // 1つのリンクが持てる台帳は1つ。同じプロジェクトで台帳が2つあるときは、台帳ごとにリンクを作る（1本にまとめると、残りの台帳の行への参照が消える）
     const quote = (f, list) => {
       const rows = readFileSync(`${PROJECTS}/${project}/${f}`, 'utf8').split(/\r?\n/);
       return list.slice(0, 3).map((n) => `「${(rows[n - 1] || '').replace(/^\s*- \[[ !x]\]\s*/, '').replace(/\*\*/g, '').slice(0, 50)}…」`).join('');
     };
-    const ledger = [[file, ns], ...rest].map(([f, list]) => `${f} の ${quote(f, list)}${list.length > 3 ? ` ほか${list.length - 3}行` : ''}`).join('、');
+    const ledger = [...files].map(([f, list]) => `${f} の ${quote(f, list)}${list.length > 3 ? ` ほか${list.length - 3}行` : ''}`).join('、');
     const prompt = `${INST.cfg.name} の ${viewName(INST)}（${day}）の「${section}」から。${ASK[section] || '次の項目を進めてください'}：${body}\n台帳は ${ledger}。`;
     const label = project.split('/').pop();
-    jobs.push([project, label, prompt.replace(/\t/g, ' ').replace(/\n/g, ' '), file, ns.join(',')].join('\t'));
-    slots.push({ li });
+    for (const [file, ns] of files) {
+      jobs.push([project, label, prompt.replace(/\t/g, ' ').replace(/\n/g, ' '), file, ns.join(',')].join('\t'));
+      slots.push({ li });
+    }
   }
 });
 if (!jobs.length) { console.log('印 ‹…› は無かった'); process.exit(0); }

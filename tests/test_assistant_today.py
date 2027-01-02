@@ -57,6 +57,30 @@ class Today(unittest.TestCase):
         self.write('today.md', tasks + '- 11:00 会議（No.1）（No.2）')
         self.assertNotIn('開始時刻が一致', self.invoke())
 
+    def test_linkify_keeps_every_ledger_of_a_project(self):
+        """同じ案件の2枚の台帳を指す項目で、リンクにした後も両方の行への参照が残る。"""
+        home = self.root / 'Projects/sample'
+        (home / 'sub').mkdir(parents=True)
+        (home / 'AGENTS.md').write_text('# sample', encoding='utf-8')
+        for path in ('action-items.md', 'sub/action-items.md'):
+            (home / path).write_text('# 題\n\n- [ ] 一\n- [ ] 二\n', encoding='utf-8')
+        self.write('link.py', """import sys, urllib.parse
+for line in sys.stdin.read().strip().split('\\n'):
+    d, label, p, f, l = line.split('\\t')
+    print('[%s](pj://open?%s)' % (label, urllib.parse.urlencode(dict(d=d, p=p, f=f, l=l))))
+""")
+        self.write('assistant.json', dict(features=dict(pjLinks=True), pjLinks=dict(link=str(self.root / 'link.py'))))
+        self.write('today.md', '# 2030-01-01\n## やること\n1. 書類を出す ‹sample/action-items.md:3,4› ‹sample/sub/action-items.md:4›\n')
+        self.invoke('linkify-today', 'today.md')
+        text = (self.root / 'today.md').read_text(encoding='utf-8')
+        self.assertNotIn('‹', text)
+        out = subprocess.run(['node', '--input-type=module', '-e',
+                              f"import {{refsOf}} from '{(ENGINE / 'today-refs.mjs').as_uri()}';"
+                              "import {readFileSync} from 'fs';"
+                              "console.log(refsOf(readFileSync('today.md','utf8')).map(r=>r.path+':'+r.n).join())"],
+                             cwd=self.root, env=self.env, capture_output=True, encoding='utf-8')
+        self.assertEqual(out.stdout.strip(), 'sample/action-items.md:3,sample/action-items.md:4,sample/sub/action-items.md:4')
+
     def test_same_source_still_fails(self):
         self.write('action-items.md', '- [ ] sample')
         self.write('today.md', '## やること\n1. X ‹action-items.md:1›\n2. Y ‹action-items.md:1›')
