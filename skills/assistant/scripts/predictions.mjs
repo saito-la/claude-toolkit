@@ -213,7 +213,7 @@ function similar(a, b) {
 }
 const SIM = 0.2;
 
-// 使い手が画面で「済んだ」とした台帳の行。台帳を閉じるのは翌朝なので、closed.csv の日付では当日の実績にならない
+// 使い手が画面で「済んだ」とした台帳の行。答え合わせの結果は git に載るので、記録の文は写さず、行の場所だけを根拠にする。台帳を閉じるのは翌朝なので、closed.csv の日付では当日の実績にならない
 function doneOnScreen(ymd) {
   if (!INST.cfg.decisions.log) return [];
   let log;
@@ -221,7 +221,7 @@ function doneOnScreen(ymd) {
   const undone = new Set(log.filter((r) => r.op === 'undo').map((r) => r.target));
   return log.filter((r) => r.op === 'done' && r.day === ymd && !undone.has(r.key)).flatMap((r) => (r.sources || [])
     .map((s) => s.match(/^(\S+\.md) (\d+)行$/)).filter(Boolean)
-    .map((m) => ({ date: ymd, path: m[1], line: m[2], evidence: `画面で済んだとした「${r.action}」` })));
+    .map((m) => ({ date: ymd, path: m[1], line: m[2], evidence: '画面で済んだとした' })));
 }
 
 function actualsOf(ymd, cand, projects) {
